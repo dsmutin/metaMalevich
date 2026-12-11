@@ -27,8 +27,9 @@ RESOLVERS = ("genus_plurality", "gated_neighbour", "probability_sum", "hard")
 RESOLVER = RESOLVERS[0]
 GOLD_NAMESPACE = "taxon"
 _PHAGE_PREFIX = "phage_species_5"
-# A broken MetaMetro pin (hash mismatch, missing file or key) fails only its own bench.
-_PIN_ERRORS = (ValueError, OSError, KeyError, TypeError)
+# A broken MetaMetro pin (ContractError/ValueError or missing file) fails only its own bench.
+_PIN_ERRORS = (ValueError, OSError)
+_BUILD_ERRORS = (ValueError, OSError, RuntimeError)
 _PHAGE_PROGRAMS = ("samovar", "megahit", "megahit_toolkit")
 
 
@@ -109,8 +110,11 @@ def solve_benches(
         for name in requested:
             try:
                 has_pin = _kraken_pin_index(name) is not None
-            except _PIN_ERRORS:
-                has_pin = True
+            except _PIN_ERRORS as exc:
+                raise ValueError(
+                    f"MetaMetro Kraken2 pin for {resolve(name).name} is invalid ({exc}); "
+                    "pass --taxdump for your own index"
+                ) from exc
             if has_pin:
                 raise ValueError(
                     f"explicit --kraken-output/--kraken-db disables the MetaMetro pin for "
@@ -165,13 +169,17 @@ def solve_benches(
                 continue
         # MetaMetro's default colouring set, so a default build can match its
         # canonical identity; the requested layers are picked at load time.
-        result = build(
-            name,
-            outdir=destination,
-            colourings=None,
-            execute=run_execute,
-            **classifiers,
-        )
+        try:
+            result = build(
+                name,
+                outdir=destination,
+                colourings=None,
+                execute=run_execute,
+                **classifiers,
+            )
+        except _BUILD_ERRORS as exc:
+            rows.append(_error_row(name, spec.name, f"MetaMetro build failed: {exc}"))
+            continue
         row = {
             "bench": name,
             "canonical_name": result.spec.name,
@@ -222,7 +230,8 @@ def solve_benches(
             row["taxdump"] = bench_taxonomy.version if bench_taxonomy is not None else None
             row["taxdump_source"] = bench_source if bench_taxonomy is not None else None
         else:
-            raise ValueError(f"{name} finished with status {result.status}")
+            rows.append(_error_row(name, result.spec.name, f"unexpected build status: {result.status}"))
+            continue
         rows.append(row)
     version = _metametro_version()
     commit = _metametro_commit()

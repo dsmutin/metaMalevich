@@ -282,8 +282,9 @@ def test_ready_pinned_phage_uses_the_pinned_taxdump(
         "metamalevich.solve._pinned_taxonomy", lambda bench: loaded.append(bench) or real(bench)
     )
     called = _stop_at_build(monkeypatch)
-    with pytest.raises(RuntimeError, match="stop before build"):
-        solve_benches(["phage_10"], tmp_path / "work")
+    summary = solve_benches(["phage_10"], tmp_path / "work")
+    assert summary["benches"][0]["build_status"] == "error"
+    assert "stop before build" in summary["benches"][0]["error"]
     assert loaded == ["phage_species_5_x10"]
     assert called == ["phage_10"]
 
@@ -298,8 +299,9 @@ def test_explicit_taxdump_wins_over_the_pinned_one(
 
     monkeypatch.setattr("metamalevich.solve._pinned_taxonomy", no_pin)
     called = _stop_at_build(monkeypatch)
-    with pytest.raises(RuntimeError, match="stop before build"):
-        solve_benches(["phage_10"], tmp_path / "work", taxdump=taxdump)
+    summary = solve_benches(["phage_10"], tmp_path / "work", taxdump=taxdump)
+    assert summary["benches"][0]["build_status"] == "error"
+    assert "stop before build" in summary["benches"][0]["error"]
     assert called == ["phage_10"]
 
 
@@ -437,8 +439,9 @@ def test_inprocess_bench_with_a_pin_is_built(
         raise RuntimeError("stop after the skip decision")
 
     monkeypatch.setattr(bench_build, "build", build)
-    with pytest.raises(RuntimeError, match="stop after the skip decision"):
-        solve_benches(["bubble_strain_2"], tmp_path / "work", taxdump=taxdump)
+    summary = solve_benches(["bubble_strain_2"], tmp_path / "work", taxdump=taxdump)
+    assert summary["benches"][0]["build_status"] == "error"
+    assert "stop after the skip decision" in summary["benches"][0]["error"]
     assert built == ["bubble_strain_2"]
 
 
@@ -1020,3 +1023,93 @@ def test_rank_f1_is_null_without_labelled_unitigs() -> None:
         assert metrics[rank]["n"] == 0
         assert metrics[rank]["recall"] is None
         assert metrics[rank]["f1"] is None
+
+
+def test_build_failure_fails_only_its_bench(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exception inside MetaMetro build() becomes a row error; other benches still run."""
+    import importlib
+
+    from metametro.errors import ContractError
+
+    _phage_not_ready(monkeypatch, [], [])
+    monkeypatch.delenv("TAXDUMP", raising=False)
+    module = importlib.import_module("metametro.bench.build")
+
+    def boom(name, **_kw):
+        raise ContractError(["megahit exited with code 1"])
+
+    monkeypatch.setattr(module, "build", boom)
+    summary = solve_benches(["phage_10", "bubble_strain_2"], tmp_path / "work")
+    phage, bubble = summary["benches"]
+    assert phage["build_status"] == "error"
+    assert phage["solved"] is False
+    assert "megahit exited with code 1" in phage["error"]
+    assert bubble["build_status"] == "skipped"
+    assert summary["ok"] is False
+    assert summary["status"] == "incomplete"
+
+
+def test_unknown_build_status_becomes_a_row_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unexpected MetaMetro build status becomes a row error instead of aborting the call."""
+    import importlib
+    from types import SimpleNamespace
+
+    from metametro.bench.registry import resolve
+
+    _phage_not_ready(monkeypatch, [], [])
+    monkeypatch.delenv("TAXDUMP", raising=False)
+    module = importlib.import_module("metametro.bench.build")
+
+    def weird(name, *, outdir, **_kw):
+        return SimpleNamespace(
+            spec=resolve(name),
+            outdir=Path(outdir),
+            status="mystery",
+            colourings=(),
+            identity=None,
+        )
+
+    monkeypatch.setattr(module, "build", weird)
+    summary = solve_benches(["phage_10", "bubble_strain_2"], tmp_path / "work")
+    phage, bubble = summary["benches"]
+    assert phage["build_status"] == "error"
+    assert phage["solved"] is False
+    assert "unexpected build status: mystery" in phage["error"]
+    assert bubble["build_status"] == "skipped"
+    assert summary["ok"] is False
+    assert summary["status"] == "incomplete"
+
+
+def test_pin_programming_error_is_not_swallowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KeyError or TypeError inside pin lookup propagates instead of turning into a row error."""
+    monkeypatch.setattr(
+        "metamalevich.solve._kraken_pin_index",
+        lambda _bench: (_ for _ in ()).throw(KeyError("bug")),
+    )
+    with pytest.raises(KeyError, match="bug"):
+        solve_benches(["phage_10"], tmp_path / "work")
+
+
+def test_explicit_kraken_with_broken_pin_names_the_pin_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bubble_kraken: Path
+) -> None:
+    """When a pin is broken and explicit kraken is passed without taxdump, report the pin error."""
+    import importlib
+
+    from metametro.errors import ContractError
+
+    monkeypatch.delenv("TAXDUMP", raising=False)
+    module = importlib.import_module("metametro.bench.kraken_pin")
+
+    def broken(bench, **_kw):
+        raise ContractError(["SHA-256 mismatch on nodes.kraken"])
+
+    monkeypatch.setattr(module, "kraken_pin", broken)
+    with pytest.raises(ValueError, match=r"is invalid .*SHA-256 mismatch.*pass --taxdump"):
+        solve_benches(["phage_10"], tmp_path / "work", kraken_output=bubble_kraken)
