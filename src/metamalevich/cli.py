@@ -35,6 +35,12 @@ def main(argv: list[str] | None = None) -> int:
         help="directory for reusable Kraken counts, k-mer edges, and ToCUMG files",
     )
     parser.add_argument(
+        "--max-nodes",
+        type=int,
+        default=2000,
+        help="bench: maximum number of contigs accepted by kmer_knn (default: 2000)",
+    )
+    parser.add_argument(
         "--metametro-bench",
         type=Path,
         default=None,
@@ -108,12 +114,17 @@ def main(argv: list[str] | None = None) -> int:
         from metamalevich.bench import DATASETS, run_benchmark
 
         names = args.datasets or list(DATASETS)
-        summary = run_benchmark(
-            Path(args.data_root),
-            names,
-            Path(args.benchmark),
-            intermediate=Path(args.intermediate),
-        )
+        try:
+            summary = run_benchmark(
+                Path(args.data_root),
+                names,
+                Path(args.benchmark),
+                intermediate=Path(args.intermediate),
+                max_nodes=args.max_nodes,
+            )
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            return 2
         text = json.dumps({"status": "ok", "ok": True, "input_path": args.data_root, **summary}, indent=2, default=str)
         _emit(text, args.output)
         return 0

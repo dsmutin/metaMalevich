@@ -77,11 +77,27 @@ def kraken_counts(kraken_output: Path, destination: Path, calls: Path | None = N
     return destination
 
 
-def kmer_graph(fasta: Path, destination: Path, *, top_k: int, min_sim: float) -> Path:
-    """Write a symmetrized canonical 4-mer cosine graph and a sibling lengths file."""
+DEFAULT_MAX_NODES = 2000
+
+
+def kmer_graph(
+    fasta: Path,
+    destination: Path,
+    *,
+    top_k: int,
+    min_sim: float,
+    max_nodes: int = DEFAULT_MAX_NODES,
+) -> Path:
+    """Write a symmetrized canonical 4-mer cosine graph and a sibling lengths file.
+
+    ``max_nodes`` caps the all-pairs scan in ``kmer_knn`` (default 2000). When a FASTA
+    exceeds it, raise ``ValueError`` with the limit and how to raise or bypass it.
+    """
+    if isinstance(max_nodes, bool) or not isinstance(max_nodes, int) or max_nodes < 1:
+        raise ValueError(f"max_nodes must be an integer >= 1, got {max_nodes!r}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     binary = compile_tool("kmer_knn")
-    subprocess.run(
+    proc = subprocess.run(
         [
             str(binary),
             str(fasta),
@@ -90,7 +106,20 @@ def kmer_graph(fasta: Path, destination: Path, *, top_k: int, min_sim: float) ->
             str(top_k),
             "--min-sim",
             str(min_sim),
+            "--max-nodes",
+            str(max_nodes),
         ],
-        check=True,
+        capture_output=True,
+        text=True,
     )
+    if proc.returncode != 0:
+        err = proc.stderr.strip()
+        if "exceeds --max-nodes" in err:
+            raise ValueError(
+                f"{err} Pass max_nodes (or CLI --max-nodes) with a larger limit, "
+                "or filter/split the FASTA before building the k-mer graph."
+            )
+        raise subprocess.CalledProcessError(
+            proc.returncode, proc.args, output=proc.stdout, stderr=proc.stderr
+        )
     return destination

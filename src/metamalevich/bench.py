@@ -26,7 +26,7 @@ from metamalevich.label_drop import drop_unsupported_labels, false_positive_repo
 from metamalevich.leakage import decaying_leakage
 from metamalevich.margin_mixture import margin_mixture
 from metamalevich.unanimous_rescue import unanimous_rescue
-from metamalevich.native import kmer_graph, kraken_counts, tool_source
+from metamalevich.native import DEFAULT_MAX_NODES, kmer_graph, kraken_counts, tool_source
 from metamalevich.plots import write_abundance_chart, write_summary_charts
 from metamalevich.reprofile import profile_nodes
 from metamalevich.resolve import edge_distributions, hard_assignment, resolve, resolver_parameters
@@ -314,7 +314,14 @@ def _relative_from_profile(rows: list[dict], unclassified_fraction: float) -> di
     return predicted
 
 
-def run_dataset(data_root: Path, name: str, *, intermediate: Path, benchmark: Path) -> list[dict]:
+def run_dataset(
+    data_root: Path,
+    name: str,
+    *,
+    intermediate: Path,
+    benchmark: Path,
+    max_nodes: int = DEFAULT_MAX_NODES,
+) -> list[dict]:
     """Colour one dataset, resolve it, and write one folder per hypothesis."""
     spec = DATASETS[name]
     fasta = data_root / spec["fasta"]
@@ -353,11 +360,18 @@ def run_dataset(data_root: Path, name: str, *, intermediate: Path, benchmark: Pa
             "fasta_mtime_ns": fasta.stat().st_mtime_ns,
             "top_k": int(spec["top_k"]),
             "min_sim": float(spec["min_sim"]),
+            "max_nodes": int(max_nodes),
         }
     )
     lengths_path = Path(str(edges_path) + ".lengths.tsv")
     if not (cache_is_fresh(edges_path, graph_signature) and lengths_path.is_file()):
-        kmer_graph(fasta, edges_path, top_k=int(spec["top_k"]), min_sim=float(spec["min_sim"]))
+        kmer_graph(
+            fasta,
+            edges_path,
+            top_k=int(spec["top_k"]),
+            min_sim=float(spec["min_sim"]),
+            max_nodes=int(max_nodes),
+        )
         write_cache_signature(edges_path, graph_signature)
     taxonomy = parse_kraken_report(
         report_path.read_text(encoding="utf-8"),
@@ -640,6 +654,8 @@ def run_benchmark(
     datasets: list[str],
     output: Path,
     intermediate: Path | None = None,
+    *,
+    max_nodes: int = DEFAULT_MAX_NODES,
 ) -> dict:
     """Run every requested dataset and write summary charts under ``output/summary``.
 
@@ -653,7 +669,7 @@ def run_benchmark(
     for name in datasets:
         if name not in DATASETS:
             raise KeyError(f"unknown dataset: {name}")
-        rows.extend(run_dataset(data_root, name, intermediate=intermediate, benchmark=output))
+        rows.extend(run_dataset(data_root, name, intermediate=intermediate, benchmark=output, max_nodes=max_nodes))
     summary = output / "summary"
     summary.mkdir(parents=True, exist_ok=True)
     columns = [
