@@ -1113,3 +1113,37 @@ def test_explicit_kraken_with_broken_pin_names_the_pin_error(
     monkeypatch.setattr(module, "kraken_pin", broken)
     with pytest.raises(ValueError, match=r"is invalid .*SHA-256 mismatch.*pass --taxdump"):
         solve_benches(["phage_10"], tmp_path / "work", kraken_output=bubble_kraken)
+
+
+def test_taxdump_path_and_sha256_are_recorded_for_cli_env_and_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, taxdump: Path
+) -> None:
+    """cli, env, and pin TAXDUMP sources record their resolved path and content SHA-256."""
+    _phage_not_ready(monkeypatch, [], [])
+    _contract_build(monkeypatch)
+
+    cli_summary = solve_benches(["phage_10"], tmp_path / "cli", taxdump=taxdump)
+    cli_row = cli_summary["benches"][0]
+    assert cli_summary["taxdump_path"] == str(taxdump.resolve())
+    assert cli_row["taxdump_path"] == str(taxdump.resolve())
+    assert len(cli_summary["taxdump_sha256"]) == 64
+    assert cli_row["taxdump_sha256"] == cli_summary["taxdump_sha256"]
+
+    monkeypatch.setenv("TAXDUMP", str(taxdump))
+    env_summary = solve_benches(["phage_10"], tmp_path / "env")
+    assert env_summary["taxdump_source"] == "env"
+    assert env_summary["taxdump_path"] == str(taxdump.resolve())
+    assert env_summary["taxdump_sha256"] == cli_summary["taxdump_sha256"]
+
+    # Modifying names.dmp changes taxdump_sha256 even when the directory basename is unchanged.
+    names_file = taxdump / "names.dmp"
+    names_file.write_text(names_file.read_text(encoding="utf-8") + "999\t|\tExtra\t|\t\t|\tscientific name\t|\n", encoding="utf-8")
+    changed_summary = solve_benches(["phage_10"], tmp_path / "changed", taxdump=taxdump)
+    assert changed_summary["taxdump_sha256"] != cli_summary["taxdump_sha256"]
+
+    monkeypatch.delenv("TAXDUMP", raising=False)
+    pin_summary = solve_benches(["phage_10"], tmp_path / "pin")
+    pin_row = pin_summary["benches"][0]
+    assert pin_row["taxdump_source"] == "pin"
+    assert Path(pin_row["taxdump_path"]).is_dir()
+    assert len(pin_row["taxdump_sha256"]) == 64

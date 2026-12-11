@@ -10,6 +10,7 @@ resolver has run, and only to score it.
 from __future__ import annotations
 
 import csv
+import hashlib
 import os
 from pathlib import Path
 from typing import Sequence
@@ -121,8 +122,11 @@ def solve_benches(
                     f"{resolve(name).name}; pass --taxdump for your own index"
                 )
     taxonomy: Taxonomy | None = None
+    taxdump_path: str | None = None
+    taxdump_sha256: str | None = None
     if has_kraken or chosen is not None:
         taxonomy = _load_taxdump(chosen)
+        taxdump_path, taxdump_sha256 = _taxdump_provenance(Path(chosen))
     classifiers = {
         "kraken_db": kraken_db,
         "kraken_output": kraken_output,
@@ -161,9 +165,13 @@ def solve_benches(
             rows.append(row)
             continue
         bench_taxonomy, bench_source = taxonomy, taxdump_source
+        bench_taxdump_path, bench_taxdump_sha256 = taxdump_path, taxdump_sha256
         if will_build and bench_taxonomy is None:
             try:
                 bench_taxonomy, bench_source = _pinned_taxonomy(spec.name), "pin"
+                pin_dir = _pinned_taxdump_dir(spec.name)
+                if pin_dir is not None:
+                    bench_taxdump_path, bench_taxdump_sha256 = _taxdump_provenance(pin_dir)
             except _PIN_ERRORS as exc:
                 rows.append(_error_row(name, spec.name, f"MetaMetro pinned TAXDUMP: {exc}"))
                 continue
@@ -202,6 +210,8 @@ def solve_benches(
         if will_build and bench_taxonomy is not None:
             row["taxdump"] = bench_taxonomy.version
             row["taxdump_source"] = bench_source
+            row["taxdump_path"] = bench_taxdump_path
+            row["taxdump_sha256"] = bench_taxdump_sha256
         if result.status == "built":
             if bench_taxonomy is None:
                 raise ValueError(f"{name} was built without a TAXDUMP")
@@ -229,6 +239,8 @@ def solve_benches(
             # none was resolved before the build stopped.
             row["taxdump"] = bench_taxonomy.version if bench_taxonomy is not None else None
             row["taxdump_source"] = bench_source if bench_taxonomy is not None else None
+            row["taxdump_path"] = bench_taxdump_path if bench_taxonomy is not None else None
+            row["taxdump_sha256"] = bench_taxdump_sha256 if bench_taxonomy is not None else None
         else:
             rows.append(_error_row(name, result.spec.name, f"unexpected build status: {result.status}"))
             continue
@@ -273,6 +285,8 @@ def solve_benches(
     if taxonomy is not None:
         summary["taxdump"] = taxonomy.version
         summary["taxdump_source"] = taxdump_source
+        summary["taxdump_path"] = taxdump_path
+        summary["taxdump_sha256"] = taxdump_sha256
     return summary
 
 
@@ -295,6 +309,31 @@ def _load_taxdump(path: Path | str | None) -> Taxonomy:
             "pass taxdump (--taxdump) or set TAXDUMP"
         )
     return parse_taxdump(Path(path))
+
+
+def _taxdump_provenance(directory: Path) -> tuple[str, str]:
+    """Resolved path and SHA-256 over ``nodes.dmp`` and ``names.dmp``."""
+    resolved = Path(directory).resolve()
+    digest = hashlib.sha256()
+    for filename in ("nodes.dmp", "names.dmp"):
+        digest.update(filename.encode("ascii"))
+        digest.update(b"\0")
+        with (resolved / filename).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                digest.update(chunk)
+        digest.update(b"\0")
+    return str(resolved), digest.hexdigest()
+
+
+def _pinned_taxdump_dir(bench: str) -> Path | None:
+    """Directory of MetaMetro's pinned TAXDUMP for ``bench``, or None."""
+    from metametro.bench.kraken_pin import kraken_pin, pinned_taxdump
+
+    found = kraken_pin(bench)
+    if found is None:
+        return None
+    directory = pinned_taxdump(bench)
+    return Path(directory) if directory is not None else None
 
 
 def _pinned_taxonomy(bench: str) -> Taxonomy:
