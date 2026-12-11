@@ -618,7 +618,7 @@ def _gold_metrics(
         gold = load_bench_gold(outdir, GOLD_NAMESPACE)
     except ContractError as exc:
         text = str(exc).lower()
-        if any(marker in text for marker in ("gold.sha256", "gold_sha256", "canonical")):
+        if any(marker in text for marker in ("gold.sha256", "gold_sha256", "canonical gold", "not the canonical")):
             return None, f"gold digest check failed: {exc}"
         return None, f"no gold {GOLD_NAMESPACE} labels on this bench: {exc}"
     # Judge the labels on this graph's nodes, not the declared vocabulary
@@ -638,8 +638,9 @@ def _gold_metrics(
     if not by_unitig:
         return None, f"no unitig carries a gold {GOLD_NAMESPACE} label"
     gold_ids = {taxon for labels in by_unitig.values() for taxon in labels}
-    if not gold_ids & taxonomy.by_id.keys():
-        shown = ", ".join(str(taxon) for taxon in sorted(gold_ids)[:10])
+    unknown_gold = sorted(gold_ids - taxonomy.by_id.keys())
+    if unknown_gold:
+        shown = ", ".join(str(taxon) for taxon in unknown_gold[:10])
         return None, f"gold taxon ids are not in the loaded taxdump ({taxonomy.version}): {shown}"
     single = {unitig_id: next(iter(labels)) for unitig_id, labels in by_unitig.items() if len(labels) == 1}
     calls = {unitig_id: argmax_taxon(resolved.get(unitig_id) or {})[0] for unitig_id in by_unitig}

@@ -1,11 +1,10 @@
 # Pinned SAMOVAR runtime environment for .github/workflows/full-tests.yml.
 # Replaces ctlab/samovar's unpinned environment.yml (>= ranges and defaults)
-# with exact versions and nodefaults.
+# with exact versions (conda-forge and bioconda only, no defaults).
 name: samovar
 channels:
   - conda-forge
   - bioconda
-  - nodefaults
 dependencies:
   - python=3.13.18
   - pip=26.2.2

@@ -70,7 +70,10 @@ jobs:
           fi
       - name: Install MEGAHIT
         timeout-minutes: 15
-        run: conda env update -n metamalevich -f environment-ci-tools.yml
+        run: |
+          conda config --remove channels defaults || true
+          conda config --set channel_priority strict
+          conda env update -n metamalevich -f environment-ci-tools.yml
       - name: Install SAMOVAR
         timeout-minutes: 40
         env:
@@ -91,6 +94,7 @@ jobs:
       - name: Check assembly programs
         run: |
           which samovar megahit megahit_toolkit
+          conda list -n metamalevich megahit
           megahit --version
       - name: Fetch pinned phage genomes
         timeout-minutes: 10

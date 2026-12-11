@@ -3,6 +3,5 @@ name: metamalevich
 channels:
   - conda-forge
   - bioconda
-  - nodefaults
 dependencies:
   - megahit=1.2.9=haf24da9_8

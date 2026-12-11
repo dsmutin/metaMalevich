@@ -1187,12 +1187,12 @@ def test_ci_tool_environments_are_pinned_without_defaults() -> None:
 
     repo = Path(__file__).resolve().parents[1]
     tools_env = yaml.safe_load((repo / "environment-ci-tools.yml").read_text(encoding="utf-8"))
-    assert "nodefaults" in tools_env["channels"]
+    assert "nodefaults" not in tools_env["channels"]
     assert "defaults" not in tools_env["channels"]
     assert "megahit=1.2.9=haf24da9_8" in tools_env["dependencies"]
 
     samovar_env = yaml.safe_load((repo / "environment-samovar-ci.yml").read_text(encoding="utf-8"))
-    assert "nodefaults" in samovar_env["channels"]
+    assert "nodefaults" not in samovar_env["channels"]
     assert "defaults" not in samovar_env["channels"]
     for dep in samovar_env["dependencies"]:
         if isinstance(dep, str):
@@ -1275,6 +1275,8 @@ def test_genus_profile_predictions_use_only_unitigs_with_a_gold_genus(
     # in the prediction would give an L1 of 14/28.
     assert genus["l1"] == pytest.approx(0.0)
     assert genus["bray_curtis"] == pytest.approx(0.0)
+    # N6: exact profile still uses all labelled unitigs (B and T carry gold 543, pred 561 and 0).
+    assert row["metrics"]["exact"]["l1"] == pytest.approx(1.0)
 
 
 def _two_genus_taxdump(tmp_path: Path, taxdump: Path) -> Path:
@@ -1292,23 +1294,24 @@ def test_profile_l1_counts_over_prediction_label_splits_and_calls_above_genus(
     """M3: over-predicted taxon, an equal-split multi-label gold unitig, and a call above genus (taxon 0).
 
     Unitig lengths: S 8, A 6, B 6, T 8 (28 bp).
-    Predicted: S 561, A 562, B 543 (family, above genus), T 561.
+    Predicted: S 562 (species under 561), A 620, B 543 (family, above genus -> taxon 0), T 620.
     Gold: S 561, A 561, B 561+620 (3 bp each), T 620.
-    Genus: pred 561 = 22, 0 = 6; gold 561 = 17, 620 = 11, so L1 = (5 + 6 + 11) / 28.
-    Exact: pred 561 = 16, 562 = 6, 543 = 6; gold 561 = 17, 620 = 11, so L1 = (1 + 6 + 6 + 11) / 28.
+    Genus: pred 561 = 8, 620 = 14, 0 = 6; gold 561 = 17, 620 = 11, so L1 = (9 + 3 + 6) / 28 = 18 / 28.
+    (Dropping B instead of counting it as taxon 0 would give L1 = |8/22 - 17/28| + |14/22 - 11/28| != 18/28.)
+    Exact: pred 562 = 8, 620 = 14, 543 = 6; gold 561 = 17, 620 = 11, so L1 = (17 + 8 + 3 + 6) / 28 = 34 / 28.
     """
     directory = _two_genus_taxdump(tmp_path, taxdump)
     kraken = tmp_path / "kraken_over.tsv"
     kraken.write_text(
-        "C\tS\t561\t100\t561:20\nC\tA\t562\t100\t562:20\nC\tB\t543\t100\t543:20\nC\tT\t561\t100\t561:20\n",
+        "C\tS\t562\t100\t562:20\nC\tA\t620\t100\t620:20\nC\tB\t543\t100\t543:20\nC\tT\t620\t100\t620:20\n",
         encoding="utf-8",
     )
     row = _gold_solve(tmp_path, directory, kraken, monkeypatch, {"S": "561", "A": "561", "B": "561,620", "T": "620"})
     metrics = row["metrics"]
     genus = metrics["profile_genus"]
-    assert genus["l1"] == pytest.approx(22 / 28)
+    assert genus["l1"] == pytest.approx(18 / 28)
     assert genus["bray_curtis"] == pytest.approx(genus["l1"] / 2)
-    assert metrics["exact"]["l1"] == pytest.approx(24 / 28)
+    assert metrics["exact"]["l1"] == pytest.approx(34 / 28)
     assert metrics["exact"]["bray_curtis"] == pytest.approx(metrics["exact"]["l1"] / 2)
 
 
@@ -1320,7 +1323,12 @@ def test_gold_digest_refusal_has_its_own_metrics_reason(
     from metametro.errors import ContractError
 
     def refuse(*_args, **_kwargs):
-        raise ContractError(["gold digest 46fc is not the canonical bubble_strain_2 gold dae6 (gold.sha256)"])
+        raise ContractError(
+            [
+                "gold digest 46fc is not the canonical bubble_strain_2 gold dae6; "
+                "the ground truth is from another MetaMetro version, rebuild the bench"
+            ]
+        )
 
     monkeypatch.setattr(bench, "load_bench_gold", refuse)
     summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
@@ -1329,3 +1337,34 @@ def test_gold_digest_refusal_has_its_own_metrics_reason(
     assert row["solved"] is False
     assert row["metrics_reason"].startswith("gold digest check failed: ")
     assert "no gold taxon labels on this bench" not in row["metrics_reason"]
+
+
+def test_partially_unknown_gold_taxids_null_the_metrics(
+    tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-E1: if any gold taxon id is missing from the TAXDUMP, metrics is null and solved is False."""
+    row = _gold_solve(
+        tmp_path, taxdump, bubble_kraken, monkeypatch, {"S": "562", "A": "562", "B": "999991", "T": "999991"}
+    )
+    assert row["metrics"] is None
+    assert row["solved"] is False
+    assert "not in the loaded taxdump" in row["metrics_reason"]
+    assert "999991" in row["metrics_reason"]
+
+
+def test_canonical_in_error_path_is_not_misclassified_as_gold_digest_failure(
+    tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """F-M5: a missing-gold path containing 'canonical' keeps the missing-gold reason."""
+    import metametro.bench as bench
+    from metametro.errors import ContractError
+
+    def missing(*_args, **_kwargs):
+        raise ContractError(["no gold taxon labels under /data/canonical_runs/x/ground_truth"])
+
+    monkeypatch.setattr(bench, "load_bench_gold", missing)
+    summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
+    row = summary["benches"][0]
+    assert row["metrics"] is None
+    assert row["solved"] is False
+    assert row["metrics_reason"].startswith("no gold taxon labels on this bench: ")
