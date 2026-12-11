@@ -499,6 +499,9 @@ def _patch_gold(
     import importlib
 
     bench_build = importlib.import_module("metametro.bench.build")
+    ground_truth = importlib.import_module("metametro.bench.ground_truth")
+    registry = importlib.import_module("metametro.bench.registry")
+    tables = importlib.import_module("metametro.tables")
 
     real = bench_build.build
 
@@ -506,7 +509,8 @@ def _patch_gold(
         result = real(name, **kwargs)
         if result.status != "built":
             return result
-        gold = Path(result.outdir) / "ground_truth"
+        outdir = Path(result.outdir)
+        gold = outdir / "ground_truth"
         if nodes is None:
             for path in gold.glob("taxon_*.tsv"):
                 path.unlink()
@@ -522,9 +526,19 @@ def _patch_gold(
             (gold / "taxon_values.tsv").write_text(
                 "taxon\n" + "".join(f"{value}\n" for value in values), encoding="utf-8"
             )
+        # MetaMetro >= 0.25 verifies gold.sha256 and manifest gold_sha256 on load.
+        if hasattr(ground_truth, "write_gold_digest"):
+            digest = ground_truth.write_gold_digest(outdir)
+            manifest_path = outdir / "manifest.yaml"
+            if manifest_path.is_file():
+                manifest = tables.read_yaml(manifest_path) or {}
+                manifest["gold_sha256"] = digest
+                tables.write_yaml(manifest_path, manifest)
         return result
 
     monkeypatch.setattr(bench_build, "build", build)
+    if hasattr(registry, "canonical_gold"):
+        monkeypatch.setattr(registry, "canonical_gold", lambda _name: None)
 
 
 @pytest.mark.parametrize("resolver", ["genus_plurality", "gated_neighbour", "probability_sum", "hard"])
