@@ -70,7 +70,7 @@ jobs:
           fi
       - name: Install MEGAHIT
         timeout-minutes: 15
-        run: conda install -y -n metamalevich -c conda-forge -c bioconda megahit=1.2.9
+        run: conda env update -n metamalevich -f environment-ci-tools.yml
       - name: Install SAMOVAR
         timeout-minutes: 40
         env:
@@ -82,7 +82,7 @@ jobs:
           set -euo pipefail
           git clone https://github.com/ctlab/samovar "$RUNNER_TEMP/samovar"
           git -C "$RUNNER_TEMP/samovar" checkout "$SAMOVAR_COMMIT"
-          conda env create -n samovar -f "$RUNNER_TEMP/samovar/environment.yml"
+          conda env create -n samovar -f "$GITHUB_WORKSPACE/environment-samovar-ci.yml"
           conda activate samovar
           cd "$RUNNER_TEMP/samovar"
           chmod +x install.sh

@@ -1,0 +1,60 @@
+# Pinned SAMOVAR runtime environment for .github/workflows/full-tests.yml.
+# Replaces ctlab/samovar's unpinned environment.yml (>= ranges and defaults)
+# with exact versions and nodefaults.
+name: samovar
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.13.18
+  - pip=26.2.2
+  - cxx-compiler=2.0.0
+  - make=4.4.1
+  - zlib=1.3.2
+  - pigz=2.8
+  - snakemake-minimal=9.27.2
+  - numpy=2.5.5
+  - pandas=3.1.1
+  - pyyaml=6.0.3
+  - tqdm=4.70.1
+  - requests=2.34.2
+  - matplotlib=3.11.2
+  - seaborn=0.13.2
+  - scikit-learn=1.9.1
+  - altair=6.3.0
+  - ete3=3.1.3
+  - biopython=1.88
+  - insilicoseq=2.0.1
+  - r-base=4.5.3
+  - r-remotes=2.5.0
+  - r-magrittr=2.0.5
+  - r-dplyr=1.2.1
+  - r-ggplot2=4.0.4
+  - r-tibble=3.3.1
+  - r-tidyr=1.3.2
+  - r-forcats=1.0.1
+  - r-stringr=1.6.0
+  - r-plotly=4.12.1
+  - r-httr=1.4.9
+  - r-jsonlite=2.0.0
+  - r-xml2=1.6.0
+  - r-tsne=0.2_0
+  - r-matrix=1.7_6
+  - r-scclust=0.2.5
+  - r-distances=0.1.13
+  - r-htmlwidgets=1.6.4
+  - r-progress=1.2.3
+  - r-ggnewscale=0.5.2
+  - r-yaml=2.3.12
+  - r-ks=1.15.3
+  - r-mvtnorm=1.4_2
+  - r-huge=2.0.1
+  - r-future=1.82.0
+  - r-future.apply=1.21.0
+  - r-truncnorm=1.0_9
+  - r-igraph=2.3.4
+  - r-rmpfr=1.1_1
+  - pip:
+      - cnsplots==0.8.0
+      - kaleido==1.5.2

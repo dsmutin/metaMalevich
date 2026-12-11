@@ -1147,3 +1147,30 @@ def test_taxdump_path_and_sha256_are_recorded_for_cli_env_and_pin(
     assert pin_row["taxdump_source"] == "pin"
     assert Path(pin_row["taxdump_path"]).is_dir()
     assert len(pin_row["taxdump_sha256"]) == 64
+
+
+def test_ci_tool_environments_are_pinned_without_defaults() -> None:
+    """MEGAHIT and SAMOVAR CI env files pin exact versions and use nodefaults."""
+    import yaml
+
+    repo = Path(__file__).resolve().parents[1]
+    tools_env = yaml.safe_load((repo / "environment-ci-tools.yml").read_text(encoding="utf-8"))
+    assert "nodefaults" in tools_env["channels"]
+    assert "defaults" not in tools_env["channels"]
+    assert "megahit=1.2.9=haf24da9_8" in tools_env["dependencies"]
+
+    samovar_env = yaml.safe_load((repo / "environment-samovar-ci.yml").read_text(encoding="utf-8"))
+    assert "nodefaults" in samovar_env["channels"]
+    assert "defaults" not in samovar_env["channels"]
+    for dep in samovar_env["dependencies"]:
+        if isinstance(dep, str):
+            assert ">=" not in dep and "<" not in dep, dep
+            assert "=" in dep, dep
+        elif isinstance(dep, dict) and "pip" in dep:
+            for pip_dep in dep["pip"]:
+                assert "==" in pip_dep and ">=" not in pip_dep, pip_dep
+
+    workflow = (repo / ".github/workflows/full-tests.yml").read_text(encoding="utf-8")
+    assert "environment-ci-tools.yml" in workflow
+    assert "environment-samovar-ci.yml" in workflow
+    yaml.safe_load(workflow)
