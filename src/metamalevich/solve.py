@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import os
 from pathlib import Path
 from typing import Sequence
 
-from metamalevich.evaluate import classification_scores, rank_metrics
+from metamalevich.evaluate import PRIMARY_RANK, abundance_scores, classification_scores, rank_metrics
 from metamalevich.genus_plurality import genus_plurality
 from metamalevich.resolve import argmax_taxon, resolve
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
@@ -409,9 +410,12 @@ def _resolve_built(
     profile_path = destination / "profile.tsv"
     _write_assignments(assignments_path, resolved, lengths, taxonomy)
     _write_profile(profile_path, profile, taxonomy)
-    metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy)
+    metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy, lengths)
+    metrics_path = destination / "metrics.json"
+    metrics_payload = {"resolver": resolver, "metrics": metrics, "metrics_reason": reason}
+    metrics_path.write_text(json.dumps(metrics_payload, indent=2) + "\n", encoding="utf-8")
     row = {
-        "solved": True,
+        "solved": metrics is not None,
         "n_unitigs": len(graph.unitigs),
         "n_links": len(graph.links),
         "n_coloured_unitigs": coloured,
@@ -419,6 +423,7 @@ def _resolve_built(
         "namespaces": namespaces,
         "assignments": str(assignments_path),
         "profile": str(profile_path),
+        "metrics_path": str(metrics_path),
         "profile_fractions": {str(taxon): fraction for taxon, fraction in profile.items()},
         "metrics": metrics,
     }
@@ -523,8 +528,64 @@ def _canonical_identity(bench: str) -> str | None:
     return canonical_identity(bench)
 
 
+def _roll_profile_to_rank(
+    resolved: dict[str, dict[int, float]],
+    lengths: dict[str, int],
+    taxonomy: Taxonomy,
+    rank: str,
+) -> dict[int, float]:
+    """Length-weighted predicted profile rolled up to ``rank``; unmapped/unresolved mass is taxon 0."""
+    mass: dict[int, float] = {}
+    for unitig_id, length in lengths.items():
+        weights = resolved.get(unitig_id) or {}
+        total = sum(value for value in weights.values() if value > 0)
+        if total <= 0:
+            mass[0] = mass.get(0, 0.0) + length
+            continue
+        for taxon, value in weights.items():
+            if value <= 0:
+                continue
+            rolled = taxonomy.ancestor_at_rank(taxon, rank) or 0
+            mass[rolled] = mass.get(rolled, 0.0) + length * value / total
+    grand = sum(mass.values())
+    if grand <= 0:
+        return {}
+    return {taxon: mass[taxon] / grand for taxon in mass}
+
+
+def _gold_length_profile(
+    by_unitig: dict[str, set[int]],
+    lengths: dict[str, int],
+    taxonomy: Taxonomy,
+    rank: str | None = None,
+) -> dict[int, float]:
+    """Length-weighted gold abundance profile over labelled unitigs."""
+    mass: dict[int, float] = {}
+    for unitig_id, labels in by_unitig.items():
+        length = lengths.get(unitig_id, 0)
+        if length <= 0:
+            continue
+        if rank is None:
+            targets = sorted(labels)
+        else:
+            targets = sorted({taxonomy.ancestor_at_rank(label, rank) for label in labels} - {None})
+        if not targets:
+            continue
+        share = length / len(targets)
+        for taxon in targets:
+            mass[taxon] = mass.get(taxon, 0.0) + share
+    grand = sum(mass.values())
+    if grand <= 0:
+        return {}
+    return {taxon: mass[taxon] / grand for taxon in mass}
+
+
 def _gold_metrics(
-    outdir: Path, graph, resolved: dict[str, dict[int, float]], taxonomy: Taxonomy
+    outdir: Path,
+    graph,
+    resolved: dict[str, dict[int, float]],
+    taxonomy: Taxonomy,
+    lengths: dict[str, int] | None = None,
 ) -> tuple[dict | None, str | None]:
     """Score resolved argmax taxa against gold taxon ids, or say why not.
 
@@ -561,17 +622,30 @@ def _gold_metrics(
     calls = {unitig_id: argmax_taxon(resolved.get(unitig_id) or {})[0] for unitig_id in by_unitig}
     hits = sum(1 for unitig_id, labels in by_unitig.items() if calls[unitig_id] in labels)
     scores = classification_scores(resolved, single) if single else {}
+    unitig_lengths = (
+        {u: lengths[u] for u in by_unitig if u in lengths}
+        if lengths is not None
+        else {u.unitig_id: len(u.sequence) for u in graph.unitigs if u.unitig_id in by_unitig}
+    )
+    gold_genus = _gold_length_profile(by_unitig, unitig_lengths, taxonomy, rank=PRIMARY_RANK)
+    pred_genus = _roll_profile_to_rank(resolved, unitig_lengths, taxonomy, PRIMARY_RANK)
+    gold_exact = _gold_length_profile(by_unitig, unitig_lengths, taxonomy, rank=None)
+    pred_exact = _length_profile(resolved, unitig_lengths)
+    exact_abundance = abundance_scores(pred_exact, gold_exact)
     return {
         "gold_namespace": GOLD_NAMESPACE,
         "n_labelled_unitigs": len(by_unitig),
         "n_single_label_unitigs": len(single),
         **rank_metrics(calls, by_unitig, taxonomy),
+        "profile_genus": abundance_scores(pred_genus, gold_genus),
         "exact": {
             "accuracy_any": hits / len(by_unitig),
             "accuracy": scores.get("accuracy"),
             "precision": scores.get("precision"),
             "recall": scores.get("recall"),
             "f1": scores.get("f1"),
+            "l1": exact_abundance["l1"],
+            "bray_curtis": exact_abundance["bray_curtis"],
         },
     }, None
 

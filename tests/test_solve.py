@@ -82,8 +82,11 @@ def test_parse_taxdump_stops_without_names(tmp_path: Path, taxdump: Path) -> Non
         parse_taxdump(taxdump)
 
 
-def test_solve_bubble_reads_taxa_from_kraken2(tmp_path: Path, taxdump: Path, bubble_kraken: Path) -> None:
+def test_solve_bubble_reads_taxa_from_kraken2(
+    tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The default layers include kraken2; only its taxon ids become resolver taxa."""
+    _patch_gold(monkeypatch, {"S": "562", "A": "562", "B": "561", "T": "561,562"})
     summary = solve_benches(
         ["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump
     )
@@ -450,6 +453,7 @@ def test_inprocess_solve_stands_beside_a_phage_contract(
 ) -> None:
     """A built in-process graph is solved while phage_10 stays a contract; the batch is not ok."""
     _phage_not_ready(monkeypatch, _GENOME_ERRORS, [])
+    _patch_gold(monkeypatch, {"S": "562", "A": "562", "B": "561", "T": "561,562"})
     summary = solve_benches(
         ["bubble_strain_2", "phage_10"],
         tmp_path / "work",
@@ -500,6 +504,8 @@ def _patch_gold(
 
     def build(name, **kwargs):
         result = real(name, **kwargs)
+        if result.status != "built":
+            return result
         gold = Path(result.outdir) / "ground_truth"
         if nodes is None:
             for path in gold.glob("taxon_*.tsv"):
@@ -523,8 +529,9 @@ def _patch_gold(
 
 @pytest.mark.parametrize("resolver", ["genus_plurality", "gated_neighbour", "probability_sum", "hard"])
 def test_solve_runs_the_chosen_resolver(
-    tmp_path: Path, taxdump: Path, bubble_kraken: Path, resolver: str
+    tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch, resolver: str
 ) -> None:
+    _patch_gold(monkeypatch, {"S": "562", "A": "562", "B": "561", "T": "561,562"})
     summary = solve_benches(
         ["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump, resolver=resolver
     )
@@ -562,11 +569,19 @@ def test_solve_writes_assignments_and_a_length_weighted_profile(
 def test_bubble_gold_names_give_null_metrics_with_a_reason(
     tmp_path: Path, taxdump: Path, bubble_kraken: Path
 ) -> None:
-    """bubble gold is taxon_1/taxon_2, not taxon ids, so nothing is mapped or scored."""
+    """bubble gold is taxon_1/taxon_2, not taxon ids: metrics is null and solved is False (#1194)."""
     summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
     row = summary["benches"][0]
     assert row["metrics"] is None
+    assert row["solved"] is False
+    assert summary["ok"] is False
+    assert summary["status"] == "incomplete"
     assert "not NCBI taxon ids" in row["metrics_reason"]
+    metrics_file = Path(row["metrics_path"])
+    assert metrics_file == tmp_path / "work" / "solve" / "bubble_strain_2" / "metrics.json"
+    saved = json.loads(metrics_file.read_text(encoding="utf-8"))
+    assert saved["metrics"] is None
+    assert saved["metrics_reason"] == row["metrics_reason"]
 
 
 def test_missing_gold_gives_null_metrics_with_a_reason(
@@ -576,6 +591,8 @@ def test_missing_gold_gives_null_metrics_with_a_reason(
     summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
     row = summary["benches"][0]
     assert row["metrics"] is None
+    assert row["solved"] is False
+    assert summary["ok"] is False
     assert "no gold taxon labels" in row["metrics_reason"]
 
 
@@ -660,6 +677,7 @@ def test_a_skipped_colouring_makes_the_solve_not_ok(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A built bench that MetaMetro painted without a requested layer is not ok, exit 1."""
+    _patch_gold(monkeypatch, {"S": "562", "A": "562", "B": "561", "T": "561,562"})
     import importlib
     from types import SimpleNamespace
 
@@ -1174,3 +1192,25 @@ def test_ci_tool_environments_are_pinned_without_defaults() -> None:
     assert "environment-ci-tools.yml" in workflow
     assert "environment-samovar-ci.yml" in workflow
     yaml.safe_load(workflow)
+
+
+def test_solve_writes_metrics_json_and_profile_l1_against_gold(
+    tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1194: solve writes metrics.json in workdir and scores length-weighted profile L1 against gold."""
+    _patch_gold(monkeypatch, {"S": "562", "A": "562", "B": "561", "T": "561,562"})
+    summary = solve_benches(
+        ["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    row = summary["benches"][0]
+    assert row["solved"] is True
+    assert summary["ok"] is True
+    metrics_file = Path(row["metrics_path"])
+    assert metrics_file == tmp_path / "work" / "solve" / "bubble_strain_2" / "metrics.json"
+    saved = json.loads(metrics_file.read_text(encoding="utf-8"))
+    assert saved["metrics"] == row["metrics"]
+    assert saved["metrics_reason"] is None
+    # S (8 bp) + A (6 bp) + B (6 bp) = 20/28 resolved to genus 561; T (8 bp) unclassified (0).
+    # Gold genus is 100% 561, so genus L1 = |20/28 - 1| + |8/28 - 0| = 16/28.
+    assert row["metrics"]["profile_genus"]["l1"] == pytest.approx(16 / 28)
+    assert row["metrics"]["exact"]["l1"] == pytest.approx(16 / 28)
