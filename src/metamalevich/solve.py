@@ -84,6 +84,22 @@ def solve_benches(
     ``<workdir>/solve/<bench>/``. ``metrics`` scores the resolved argmax
     against the bench gold ``taxon`` labels when those labels are NCBI taxon
     ids; otherwise ``metrics`` is null and ``metrics_reason`` says why.
+
+    ``solved`` is true only when ``metrics`` is not null. ``metrics`` is null
+    when the bench has no gold taxon labels, the labels are bench names, none
+    of the gold taxon ids is in the loaded TAXDUMP, or MetaMetro refuses the
+    gold digest (``metrics_reason`` starts with ``gold digest check failed``).
+    Every built bench writes ``<workdir>/solve/<bench>/metrics.json``
+    (``resolver``, ``metrics``, ``metrics_reason``), also when ``metrics`` is
+    null. ``metrics.profile_genus`` holds ``l1``, ``bray_curtis``, ``pearson``
+    and ``spearman`` of the length-weighted genus profile against gold, on the
+    unitigs whose gold has a genus ancestor; it is null, with
+    ``profile_genus_reason``, when no gold label has one. ``metrics.exact``
+    adds ``l1`` and ``bray_curtis`` on exact taxon ids. For a TAXDUMP from
+    ``taxdump`` or the environment the summary and each built row record
+    ``taxdump_path`` and ``taxdump_sha256``; a pinned TAXDUMP records them on
+    the row only. A ``build()`` failure or an unexpected build status becomes
+    an error row for that bench only; the other benches still run.
     """
     from metametro.bench.build import build
     from metametro.bench.registry import resolve
@@ -601,6 +617,9 @@ def _gold_metrics(
     try:
         gold = load_bench_gold(outdir, GOLD_NAMESPACE)
     except ContractError as exc:
+        text = str(exc).lower()
+        if any(marker in text for marker in ("gold.sha256", "gold_sha256", "canonical")):
+            return None, f"gold digest check failed: {exc}"
         return None, f"no gold {GOLD_NAMESPACE} labels on this bench: {exc}"
     # Judge the labels on this graph's nodes, not the declared vocabulary
     # (taxon_values.tsv), so one stale vocabulary entry cannot null the metrics.
@@ -618,6 +637,10 @@ def _gold_metrics(
     by_unitig = {unitig_id: {int(value) for value in labels} for unitig_id, labels in observed.items() if labels}
     if not by_unitig:
         return None, f"no unitig carries a gold {GOLD_NAMESPACE} label"
+    gold_ids = {taxon for labels in by_unitig.values() for taxon in labels}
+    if not gold_ids & taxonomy.by_id.keys():
+        shown = ", ".join(str(taxon) for taxon in sorted(gold_ids)[:10])
+        return None, f"gold taxon ids are not in the loaded taxdump ({taxonomy.version}): {shown}"
     single = {unitig_id: next(iter(labels)) for unitig_id, labels in by_unitig.items() if len(labels) == 1}
     calls = {unitig_id: argmax_taxon(resolved.get(unitig_id) or {})[0] for unitig_id in by_unitig}
     hits = sum(1 for unitig_id, labels in by_unitig.items() if calls[unitig_id] in labels)
@@ -628,16 +651,30 @@ def _gold_metrics(
         else {u.unitig_id: len(u.sequence) for u in graph.unitigs if u.unitig_id in by_unitig}
     )
     gold_genus = _gold_length_profile(by_unitig, unitig_lengths, taxonomy, rank=PRIMARY_RANK)
-    pred_genus = _roll_profile_to_rank(resolved, unitig_lengths, taxonomy, PRIMARY_RANK)
+    # Score predictions on exactly the unitigs that enter the gold genus profile,
+    # so unitigs without a gold genus ancestor do not inflate the genus L1.
+    genus_support = {
+        unitig_id: length
+        for unitig_id, length in unitig_lengths.items()
+        if any(taxonomy.ancestor_at_rank(label, PRIMARY_RANK) is not None for label in by_unitig.get(unitig_id, ()))
+    }
+    pred_genus = _roll_profile_to_rank(resolved, genus_support, taxonomy, PRIMARY_RANK)
     gold_exact = _gold_length_profile(by_unitig, unitig_lengths, taxonomy, rank=None)
     pred_exact = _length_profile(resolved, unitig_lengths)
     exact_abundance = abundance_scores(pred_exact, gold_exact)
+    if gold_genus:
+        profile_genus: dict = {"profile_genus": abundance_scores(pred_genus, gold_genus)}
+    else:
+        profile_genus = {
+            "profile_genus": None,
+            "profile_genus_reason": "no gold taxon labels have a genus ancestor",
+        }
     return {
         "gold_namespace": GOLD_NAMESPACE,
         "n_labelled_unitigs": len(by_unitig),
         "n_single_label_unitigs": len(single),
         **rank_metrics(calls, by_unitig, taxonomy),
-        "profile_genus": abundance_scores(pred_genus, gold_genus),
+        **profile_genus,
         "exact": {
             "accuracy_any": hits / len(by_unitig),
             "accuracy": scores.get("accuracy"),
