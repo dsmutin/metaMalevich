@@ -201,7 +201,8 @@ def main(argv: list[str] | None = None) -> None:
     global WORK
     args = _parse_args(argv)
     if args.work is not None:
-        WORK = args.work
+        candidate = args.work / EXAMPLE.name / "work"
+        WORK = candidate if candidate.exists() else args.work
     parser = _parser()
     final_edges, final_sequences = _graph(WORK / "megahit" / "assembly.fastg")
     initial_edges, initial_sequences = _graph(WORK / "megahit" / "initial_k21.fastg")

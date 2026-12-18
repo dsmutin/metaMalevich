@@ -100,7 +100,8 @@ def main(argv: list[str] | None = None) -> None:
     global WORK
     args = _parse_args(argv)
     if args.work is not None:
-        WORK = args.work
+        candidate = args.work / EXAMPLE.name / "work"
+        WORK = candidate if candidate.exists() else args.work
     parser = _parser()
     edges, sequences = assembly_graph_from_fastg((WORK / "megahit" / "assembly.fastg").read_text(encoding="utf-8", errors="replace"))
     calls = {}

@@ -1,6 +1,6 @@
 # Half of the held-out strains
 
-Same simulation, databases, assembly, and reprofiling as `examples/heldout_genera`, on ten of the twenty downloaded strains. Genomes are not downloaded again and are not committed. Reads, indexes, and the assembly are written by MetaMetro under its bench output directory (`default_outdir(spec)/work`, or `<outdir>/work` with `--outdir`).
+Same simulation, databases, assembly, and reprofiling as `examples/heldout_genera`, on ten of the twenty downloaded strains. Genomes are not downloaded again and are not committed. Reads, indexes, and the assembly are written by MetaMetro under its bench output directory (`default_outdir(spec)/work`, or `<outdir>/work` when MetaMetro is run with `--outdir`).
 
 ## Which strains
 
@@ -33,4 +33,4 @@ Read allocation is again `random.Random(42).lognormvariate(0, 1.5)` and 100000 p
 
 ## Output directory
 
-`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('bacteria_strain_10')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when `--outdir` is passed), not to an in-repo `examples/half_strains/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.
+`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('bacteria_strain_10')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when MetaMetro is invoked directly with `--outdir`; `run_example.py` forwards `--stage`), not to an in-repo `examples/half_strains/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.

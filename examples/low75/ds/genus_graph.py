@@ -293,11 +293,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Score both communities and write tables plus Altair charts."""
     global _WORK_OVERRIDE
     args = _parse_args(argv)
     if args.work is not None:
         _WORK_OVERRIDE = args.work
-    """Score both communities and write tables plus Altair charts."""
     parser = _parser()
     metrics: list[dict] = []
     errors: list[dict] = []

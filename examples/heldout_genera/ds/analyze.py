@@ -623,11 +623,11 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def main(argv: list[str] | None = None) -> None:
+    """Analyse samovar10, the held-out genera, and the half-strain subset."""
     global _WORK_OVERRIDE
     args = _parse_args(argv)
     if args.work is not None:
         _WORK_OVERRIDE = args.work
-    """Analyse samovar10, the held-out genera, and the half-strain subset."""
     analyze("samovar10")
     analyze("heldout_genera")
     analyze("half_strains")

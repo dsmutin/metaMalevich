@@ -10,4 +10,4 @@ Run `examples/high100/run_example.py --stage download` first. The read draw is a
 
 ## Output directory
 
-`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('4domain_family_100_half')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when `--outdir` is passed), not to an in-repo `examples/half100half/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.
+`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('4domain_family_100_half')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when MetaMetro is invoked directly with `--outdir`; `run_example.py` forwards `--stage`), not to an in-repo `examples/half100half/work/` directory.

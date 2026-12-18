@@ -46,4 +46,4 @@ Measured scores and the error breakdown are in `RESULTS.md`. MEGAHIT uses the do
 
 ## Output directory
 
-`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('bacteria_species_20_heldout')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when `--outdir` is passed), not to an in-repo `examples/heldout_genera/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.
+`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('bacteria_species_20_heldout')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when MetaMetro is invoked directly with `--outdir`; `run_example.py` forwards `--stage`), not to an in-repo `examples/heldout_genera/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.
