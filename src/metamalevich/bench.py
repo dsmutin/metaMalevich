@@ -100,11 +100,17 @@ HYPOTHESIS_PARAMETERS = {
     "logistic_drop": {
         "graph": "contig",
         "fit": "pseudo-label neighbour agreement",
+        "iterations": 200,
+        "step": 0.5,
+        "l2": 1.0,
         "threshold": 0.5,
     },
     "logistic_drop_flipped": {
         "graph": "line",
         "fit": "pseudo-label neighbour agreement",
+        "iterations": 200,
+        "step": 0.5,
+        "l2": 1.0,
         "threshold": 0.5,
     },
     "confident_lock": {"graph": "contig", "confident": 0.8, "vote_min": 0.75, "genus": "same"},
