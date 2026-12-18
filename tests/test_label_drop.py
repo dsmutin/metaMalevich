@@ -97,3 +97,19 @@ def test_logistic_threshold_outside_unit_interval() -> None:
         logistic_label_drop({}, [], threshold=-0.1)
     assert logistic_label_drop({}, [], threshold=0.0) == {}
     assert logistic_label_drop({}, [], threshold=1.0) == {}
+
+
+def test_logistic_drop_changes_at_least_one_node_relative_to_probability_sum() -> None:
+    """logistic_label_drop changes at least one node's distribution relative to probability_sum."""
+    distributions = {
+        "a": {1: 0.85, 2: 0.15},
+        "b": {1: 0.90, 2: 0.10},
+        "c": {1: 0.90, 3: 0.10},
+        "d": {1: 0.90, 3: 0.10},
+    }
+    nodes = ("a", "b", "c", "d")
+    edges = [{"source": s, "target": t} for s in nodes for t in nodes if s != t]
+    resolved = logistic_label_drop(distributions, edges)
+    changed = [n for n in nodes if resolved[n] != distributions[n]]
+    assert len(changed) >= 1
+    assert resolved["a"][1] > distributions["a"][1]

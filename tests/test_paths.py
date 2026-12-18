@@ -117,3 +117,31 @@ def test_readme_distinguishes_base_and_enriched_example_reports() -> None:
     assert "ds/score.py" in readme
     for name in ("low75_enriched", "low75half_enriched", "high100_enriched", "half100half_enriched"):
         assert name in readme
+
+
+def test_samovar10_changed_nodes_table_matches_committed_assignments() -> None:
+    """RESULTS.md records exact samovar10 changed-node counts vs probability_sum and explains 0-node no-ops."""
+    import csv
+
+    root = Path(__file__).resolve().parents[1]
+    bench = root / "benchmark"
+
+    def _load(name: str) -> dict[str, tuple[int, float]]:
+        with (bench / name / "samovar10" / "node_assignments.tsv").open(encoding="utf-8") as handle:
+            return {
+                row["node_id"]: (int(row["taxon_id"]), float(row["probability"]))
+                for row in csv.DictReader(handle, delimiter="\t")
+            }
+
+    base = _load("probability_sum")
+    results_md = (root / "examples" / "heldout_genera" / "RESULTS.md").read_text(encoding="utf-8")
+    for hyp_dir in sorted(bench.iterdir()):
+        if hyp_dir.name == "summary" or not hyp_dir.is_dir():
+            continue
+        cur = _load(hyp_dir.name)
+        changed_any = sum(1 for k in base if cur[k] != base[k])
+        changed_tax = sum(1 for k in base if cur[k][0] != base[k][0])
+        changed_prob = sum(1 for k in base if cur[k][1] != base[k][1])
+        expected_row = f"| `{hyp_dir.name}` | {changed_any} | {changed_tax} | {changed_prob} |"
+        assert expected_row in results_md, expected_row
+    assert "exact no-ops on `samovar10`" in results_md
