@@ -77,3 +77,102 @@ def test_abundance_keeps_unclassified_mass() -> None:
     """Predicted taxon 0 stays in the L1 total instead of being rescaled away."""
     scores = abundance_scores({1: 0.5, 0: 0.5}, {1: 1.0})
     assert scores["l1"] == pytest.approx(1.0)
+
+
+def _species_taxonomy():
+    from metamalevich.taxonomy import parse_kraken_report
+
+    report = (
+        "100.00\t4\t0\tR\t1\troot\n"
+        "50.00\t2\t1\tS\t10\t  Alpha\n"
+        "25.00\t1\t1\tS1\t100\t    Alpha strain\n"
+        "50.00\t2\t2\tS\t20\t  Beta\n"
+    )
+    return parse_kraken_report(report, source="toy", version="toy")
+
+
+def test_read_manifest_abundance_rolls_strains_and_normalizes() -> None:
+    """Per-read taxon ids roll to species and normalize by read length or count."""
+    from metamalevich.bench import read_manifest_abundance
+
+    taxonomy = _species_taxonomy()
+    by_count = read_manifest_abundance(
+        [
+            {"read_id": "r1", "taxon_id": "100"},
+            {"read_id": "r2", "taxon_id": "10"},
+            {"read_id": "r3", "taxon_id": "20"},
+            {"read_id": "r4", "taxon_id": "20"},
+        ],
+        taxonomy,
+    )
+    assert by_count == {10: pytest.approx(0.5), 20: pytest.approx(0.5)}
+
+    by_len = read_manifest_abundance(
+        [
+            {"read_id": "r1", "taxon_id": "100", "read_length": "300"},
+            {"read_id": "r2", "taxon_id": "20", "read_length": "100"},
+        ],
+        taxonomy,
+    )
+    assert by_len == {10: pytest.approx(0.75), 20: pytest.approx(0.25)}
+
+
+def test_load_truth_abundance_prefers_reads_manifest_and_records_source(tmp_path: Path) -> None:
+    """load_truth_abundance uses reads/simulation_manifest.tsv when present and falls back otherwise."""
+    import yaml
+    from metamalevich.bench import _write_hypothesis, load_truth_abundance
+
+    taxonomy = _species_taxonomy()
+    spec = {
+        "report": "samovar10/kraken2/whole_contig.report",
+        "abundance": "samovar10/ground_truth/genome_to_taxonomy.csv",
+        "reads_manifest": "samovar10/reads/simulation_manifest.tsv",
+        "graph_note": "test",
+    }
+    gt_dir = tmp_path / "samovar10" / "ground_truth"
+    gt_dir.mkdir(parents=True)
+    (gt_dir / "genome_to_taxonomy.csv").write_text(
+        "taxon_id,genome_abundance\n10,0.2\n20,0.8\n",
+        encoding="utf-8",
+    )
+
+    fallback_ab, fallback_meta = load_truth_abundance(tmp_path, spec, taxonomy)
+    assert fallback_ab == {10: pytest.approx(0.2), 20: pytest.approx(0.8)}
+    assert fallback_meta == {
+        "truth_abundance_source": "samovar10/ground_truth/genome_to_taxonomy.csv",
+        "truth_abundance_kind": "genome_abundance",
+    }
+
+    reads_dir = tmp_path / "samovar10" / "reads"
+    reads_dir.mkdir(parents=True)
+    (reads_dir / "simulation_manifest.tsv").write_text(
+        "read_id\ttaxon_id\tread_length\nr1\t100\t750\nr2\t20\t250\n",
+        encoding="utf-8",
+    )
+
+    read_ab, read_meta = load_truth_abundance(tmp_path, spec, taxonomy)
+    assert read_ab == {10: pytest.approx(0.75), 20: pytest.approx(0.25)}
+    assert read_meta == {
+        "truth_abundance_source": "samovar10/reads/simulation_manifest.tsv",
+        "truth_abundance_kind": "per_read_taxon_id",
+    }
+
+    out = tmp_path / "bench"
+    _write_hypothesis(
+        hypothesis="probability_sum",
+        dataset="samovar10",
+        distributions={"c1": {10: 1.0}},
+        lengths={"c1": 100},
+        taxonomy=taxonomy,
+        edges=[],
+        node_truth={"c1": 10},
+        truth_abundance=read_ab,
+        truth_abundance_meta=read_meta,
+        benchmark=out,
+        spec=spec,
+        tocumg={},
+        report_path=tmp_path / "r",
+    )
+    manifest = yaml.safe_load((out / "probability_sum" / "samovar10" / "metrics.yaml").read_text(encoding="utf-8"))
+    assert manifest["truth_abundance_source"] == "samovar10/reads/simulation_manifest.tsv"
+    assert manifest["truth_abundance_kind"] == "per_read_taxon_id"

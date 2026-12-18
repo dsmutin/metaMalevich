@@ -42,6 +42,7 @@ DATASETS = {
         "report": "samovar10/kraken2/whole_contig.report",
         "truth": "samovar10/ground_truth/ground_truth.csv",
         "abundance": "samovar10/ground_truth/genome_to_taxonomy.csv",
+        "reads_manifest": "samovar10/reads/simulation_manifest.tsv",
         "top_k": 8,
         "min_sim": 0.15,
         "graph_note": "samovar10/graph/graph_meta.txt records top_k=8 and min_sim=0.15",
@@ -213,6 +214,57 @@ def species_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> dict[in
         taxon_id = _species_truth(taxonomy, int(row["taxon_id"]))
         abundance[taxon_id] = abundance.get(taxon_id, 0.0) + float(row["genome_abundance"])
     return abundance
+
+
+def read_manifest_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> dict[int, float]:
+    """Build relative species abundance from per-read taxon ids in a simulation manifest."""
+    weights: dict[int, float] = {}
+    for row in rows:
+        raw_taxon = row.get("taxon_id") or row.get("taxid") or row.get("species_taxid")
+        if raw_taxon is None or str(raw_taxon).strip() == "":
+            raise ValueError("simulation manifest row is missing a taxon_id column")
+        taxon_id = _species_truth(taxonomy, int(raw_taxon))
+        raw_len = row.get("read_length") or row.get("length")
+        weight = float(raw_len) if raw_len not in (None, "") else 1.0
+        if weight < 0:
+            raise ValueError(f"simulation manifest read weight must be non-negative, got {weight}")
+        weights[taxon_id] = weights.get(taxon_id, 0.0) + weight
+    total = sum(weights.values())
+    if total <= 0:
+        return {}
+    return {taxon_id: value / total for taxon_id, value in weights.items()}
+
+
+def load_truth_abundance(
+    data_root: Path,
+    spec: dict,
+    taxonomy: Taxonomy,
+) -> tuple[dict[int, float], dict[str, str]]:
+    """Load the dataset truth abundance profile and record its source.
+
+    Prefers per-read taxon ids from ``reads_manifest`` when present, and falls
+    back to ``abundance`` (``genome_to_taxonomy.csv``) when the read manifest
+    is absent from the dataset bundle.
+    """
+    manifest_rel = spec.get("reads_manifest")
+    if manifest_rel:
+        manifest_path = data_root / manifest_rel
+        if manifest_path.exists():
+            return (
+                read_manifest_abundance(read_tsv(manifest_path), taxonomy),
+                {
+                    "truth_abundance_source": str(manifest_rel),
+                    "truth_abundance_kind": "per_read_taxon_id",
+                },
+            )
+    abundance_rel = spec["abundance"]
+    return (
+        species_abundance(read_csv(data_root / abundance_rel), taxonomy),
+        {
+            "truth_abundance_source": str(abundance_rel),
+            "truth_abundance_kind": "genome_abundance",
+        },
+    )
 
 
 def _species_truth(taxonomy: Taxonomy, taxon_id: int) -> int:
@@ -438,7 +490,7 @@ def run_dataset(
     )
     if any(lengths[node_id] <= 0 for node_id in sequence_ids):
         raise ValueError(f"{name}: every contig needs a positive length")
-    truth_abundance = species_abundance(read_csv(data_root / spec["abundance"]), taxonomy)
+    truth_abundance, truth_abundance_meta = load_truth_abundance(data_root, spec, taxonomy)
 
     evidence, raw_counts = _evidence_distributions(counts, taxonomy, calls)
     calls_dist = {node_id: _one_hot_call(calls.get(node_id, 0), taxonomy) for node_id in evidence}
@@ -484,6 +536,7 @@ def run_dataset(
                 edges=edges,
                 node_truth=node_truth,
                 truth_abundance=truth_abundance,
+                truth_abundance_meta=truth_abundance_meta,
                 benchmark=benchmark,
                 spec=spec,
                 tocumg=tocumg,
@@ -606,6 +659,7 @@ def _write_hypothesis(
     edges: list[dict],
     node_truth: dict[str, int],
     truth_abundance: dict[int, float],
+    truth_abundance_meta: dict[str, str] | None = None,
     benchmark: Path,
     spec: dict,
     tocumg: dict,
@@ -675,6 +729,8 @@ def _write_hypothesis(
         "profiling_method": "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle",
         "abundance_weight": "node_length",
         "coverage": "unused; relative abundance is the share of contig bases",
+        "truth_abundance_source": (truth_abundance_meta or {}).get("truth_abundance_source", spec["abundance"]),
+        "truth_abundance_kind": (truth_abundance_meta or {}).get("truth_abundance_kind", "genome_abundance"),
         "software_version": __version__,
         "graph_note": spec["graph_note"],
         "tocumg": tocumg,
@@ -775,7 +831,7 @@ def _abundance_compare(data_root: Path, output: Path, datasets: list[str]) -> li
             source="kraken2",
             version=DATASETS[dataset]["report"],
         )
-        abundance = species_abundance(read_csv(data_root / DATASETS[dataset]["abundance"]), taxonomy)
+        abundance, _meta = load_truth_abundance(data_root, DATASETS[dataset], taxonomy)
         total = sum(abundance.values()) or 1.0
         abundance = {taxon_id: value / total for taxon_id, value in abundance.items()}
         for hypothesis in ABUNDANCE_CHART_HYPOTHESES:

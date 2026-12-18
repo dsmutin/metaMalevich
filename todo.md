@@ -39,5 +39,5 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 
 ## Checks that are not met yet
 
-- [ ] Abundance scores read the taxon id assigned to each read before simulation (`samovar10/reads/simulation_manifest.tsv` or the example abundance table). The `samovar10` bench scores `ground_truth/ground_truth.csv` and does not open the read files. Example node F1 uses minimap2.
+- [x] Abundance scores read per-read taxon ids from `samovar10/reads/simulation_manifest.tsv` when present (`bench.load_truth_abundance`), fall back to `ground_truth/genome_to_taxonomy.csv` otherwise, and record `truth_abundance_source` and `truth_abundance_kind` in `metrics.yaml` (#229). Example node F1 uses minimap2.
 - [ ] The simulated taxon id stays out of a GCN graph and its colours. No GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth.
