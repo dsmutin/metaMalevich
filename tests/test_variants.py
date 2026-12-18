@@ -75,3 +75,17 @@ def test_edge_union_keeps_taxa_from_both_endpoints() -> None:
     projected = graph_variants(EVIDENCE, EDGES)["edge_union"]
     assert 2 in projected["a"]
     assert argmax_taxon(projected["a"])[0] == 1
+
+
+def test_hypotheses_match_committed_samovar10_benchmarks() -> None:
+    """Every registered hypothesis has a committed samovar10 metrics.yaml, and vice versa."""
+    from pathlib import Path
+
+    bench_dir = Path(__file__).resolve().parents[1] / "benchmark"
+    scored = {
+        entry.name
+        for entry in bench_dir.iterdir()
+        if entry.is_dir() and (entry / "samovar10" / "metrics.yaml").is_file()
+    }
+    assert set(HYPOTHESES) == scored
+    assert "composition_genus" not in HYPOTHESES

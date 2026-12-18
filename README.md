@@ -38,13 +38,13 @@ graph TD
 |-------|----------------|
 | Annotators alone | Kraken2 and Kaiju on the reads; contig hypotheses `initial_colouring`, `probability_sum`, `lca` |
 | Edge colour | Renormalized minimum of the endpoint distributions; `edge_union`, `bayesian_edge`, `gated_neighbour` |
-| Node k-mer composition | Canonical 4-mer cosine kNN on `samovar10`; `composition_genus` on that space. Example communities keep the MEGAHIT FASTG |
+| Node k-mer composition | Canonical 4-mer cosine kNN on `samovar10`; example communities keep the MEGAHIT FASTG (`composition_genus` is a helper used only in `examples/*/ds/`, not a hypothesis in `bench.HYPOTHESES`) |
 | Decaying neighbour signal | `leakage` |
 | Line-graph flip | `leakage_flipped`, `label_drop_flipped`, `logistic_drop_flipped` |
 | Logistic filter | `logistic_drop`, pseudo-labels from neighbour agreement |
 | Bayesian reprofile | `bayesian_edge` |
 | Further scored resolvers | `label_drop`, `confident_lock`, `unanimous_rescue`, `cut_then_leak`, `genus_plurality`, `margin_mixture` |
-| Absent | Coverage as a node colour; GCN, GraphSAGE, GAT; path-aware resolution; read-to-graph reassignment |
+| Absent | Coverage as a node colour; `composition_genus` in `bench.HYPOTHESES`; GCN, GraphSAGE, GAT; path-aware resolution; read-to-graph reassignment |
 
 Abundance scores are required to use the taxon id assigned to each read before simulation. The `samovar10` bench scores the shipped contig table and does not open `samovar10/reads/`. Example node F1 uses minimap2. The simulated taxon id stays out of any GCN graph and its colours; no GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth, and that fit is not a graph colouring.
 

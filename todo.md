@@ -21,7 +21,8 @@ Node colours are the species k-mer distribution. Edge colours are the renormaliz
 
 - [ ] Bare annotators plus coverage on the node. Coverage is unused in the profile. `examples/half_strains/RESULTS.md` records a coverage-weighted L1 and does not adopt it. There is no coverage colour hypothesis in `bench.HYPOTHESES`.
 - [x] Edge colour, and resolvers that read it: `edge_union`, `bayesian_edge`, `gated_neighbour`
-- [x] Node k-mer composition. `samovar10` rebuilds a canonical 4-mer cosine kNN (`top_k=8`, `min_sim=0.15`). `composition_genus` copies a genus label across that space. Example communities keep the MEGAHIT FASTG as the assembler edge list; a 4-mer graph computed from those contigs is a second graph.
+- [x] Node k-mer composition graph. `samovar10` rebuilds a canonical 4-mer cosine kNN (`top_k=8`, `min_sim=0.15`). Example communities keep the MEGAHIT FASTG as the assembler edge list; a 4-mer graph computed from those contigs is a second graph.
+- [ ] `composition_genus` as a registered bench hypothesis. `src/metamalevich/composition_genus.py` copies a genus label from the nearest labelled contig in canonical 4-mer cosine space (without using the kNN graph), is called only by `examples/*/ds/` scripts, and is not in `bench.HYPOTHESES` or `benchmark/`.
 - [x] Decaying signal from neighbouring nodes: `leakage` (decay 0.5, 4 iterations)
 - [x] Line-graph flip (nodes and edges swap): `flip.py`, then `leakage_flipped`, `label_drop_flipped`, `logistic_drop_flipped`
 - [x] Logistic filter: `logistic_drop` fits pseudo-labels from neighbour agreement on the same graph. Ground truth is not a feature.
