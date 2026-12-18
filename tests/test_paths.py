@@ -98,3 +98,13 @@ def test_no_stale_probability_sum_only_hypothesis_claim() -> None:
         text = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
         assert "is the only hypothesis" not in text, rel
         assert "genus_plurality" in text, rel
+
+
+def test_no_optional_placeholder_or_missing_vignettes_refs() -> None:
+    """tests/test_optional.py has real assertions and no file references missing vignettes/."""
+    root = Path(__file__).resolve().parents[1]
+    optional_text = (root / "tests" / "test_optional.py").read_text(encoding="utf-8")
+    assert "test_optional_placeholder" not in optional_text
+    assert "assert " in optional_text
+    for rel in (".github/workflows/full-tests.yml", "CONTRIBUTING.md"):
+        assert "vignettes/" not in (root / rel).read_text(encoding="utf-8"), rel
