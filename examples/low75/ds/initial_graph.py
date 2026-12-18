@@ -9,6 +9,9 @@ node inherit that genus.
 
 from __future__ import annotations
 
+import argparse
+import os
+
 import csv
 import shutil
 import subprocess
@@ -119,7 +122,7 @@ def _read_truth(example: Path) -> dict[int, float]:
         for row in csv.DictReader((example / "accessions.tsv").open(encoding="utf-8"), delimiter="\t")
     }
     counts: Counter = Counter()
-    for line in (example / "work" / "abundance.csv").read_text(encoding="utf-8").splitlines()[1:]:
+    for line in (_work_dir(example) / "abundance.csv").read_text(encoding="utf-8").splitlines()[1:]:
         if not line.strip():
             continue
         accession, raw = line.split(",")
@@ -268,7 +271,7 @@ def _fraction(counts: Counter) -> dict[int, float]:
 
 def score_example(example_name: str, parser) -> tuple[list[dict], list[dict], list[dict]]:
     example = ROOT / "examples" / example_name
-    work = example / "work"
+    work = _work_dir(example)
     megahit = work / "megahit"
     fastg = megahit / "initial_k21.fastg"
     reference = work / "sim_reference.fna"
@@ -339,7 +342,40 @@ def score_example(example_name: str, parser) -> tuple[list[dict], list[dict], li
     return metrics, edge_rows, error_rows
 
 
-def main() -> None:
+
+_WORK_OVERRIDE: Path | None = None
+
+
+def _work_dir(example: Path) -> Path:
+    base = _WORK_OVERRIDE
+    if base is None:
+        env = os.environ.get("METAMALEVICH_EXAMPLE_WORK")
+        if env:
+            base = Path(env)
+    if base is None:
+        return example / "work"
+    candidate = base / example.name / "work"
+    if candidate.exists():
+        return candidate
+    return base
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=None,
+        help="Path to the MetaMetro work directory (or parent containing <dataset>/work); overrides METAMALEVICH_EXAMPLE_WORK.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    global _WORK_OVERRIDE
+    args = _parse_args(argv)
+    if args.work is not None:
+        _WORK_OVERRIDE = args.work
     parser = _parser()
     metrics: list[dict] = []
     edges: list[dict] = []

@@ -1,6 +1,6 @@
 # Held-out genera
 
-One simulated metagenome from twenty assemblies. The other twenty assemblies, one different genome from each pair, are the only sequences in the Kraken2 and Kaiju databases. Nothing under `data/` or `work/` is committed.
+One simulated metagenome from twenty assemblies. The other twenty assemblies, one different genome from each pair, are the only sequences in the Kraken2 and Kaiju databases. Nothing under `data/` or the MetaMetro output `work/` directory is committed.
 
 ## What is pinned
 
@@ -34,12 +34,16 @@ From the repository root, with those programs on `PATH`:
 python examples/heldout_genera/run_example.py
 ```
 
-Stages resume. `--stage download` only fetches and validates assemblies. Samovar `generate` writes the InSilicoSeq pipeline; the script then runs `work/iss/.generate/generate.sh`. Samovar `build --type kraken2 --no-example-omit` indexes the database half. Its snakemake preprocess is given `mutation_rate: 0`; the Kraken2 index is built from the unmodified FASTA directory. `samovar build --type kaiju` downloads the latest RefSeq proteome for each taxid, which is not the pinned assembly, so Kaiju is built with Samovar's `add_database_kaiju(..., fetch_missing=False)` on those FASTA files (6-frame translation only).
+Stages resume. `--stage download` only fetches and validates assemblies. Samovar `generate` writes the InSilicoSeq pipeline; the MetaMetro generator then runs `<outdir>/work/iss/.generate/generate.sh`. Samovar `build --type kraken2 --no-example-omit` indexes the database half. Its snakemake preprocess is given `mutation_rate: 0`; the Kraken2 index is built from the unmodified FASTA directory. `samovar build --type kaiju` downloads the latest RefSeq proteome for each taxid, which is not the pinned assembly, so Kaiju is built with Samovar's `add_database_kaiju(..., fetch_missing=False)` on those FASTA files (6-frame translation only).
 
-Measured scores and the error breakdown are in `RESULTS.md`. MEGAHIT uses the documented `--presets meta-sensitive` and `--keep-tmp-files`. The assembly graph is `megahit_toolkit contig2fastg` on the highest `k<int>.contigs.fa` (not `k<int>.final.contigs.fa`, which the toolkit writes as an empty FASTG). Reverse-complement FASTG records are dropped. The example does not replace a missing assembly graph with a 4-mer kNN. When MetaMetro imports, the same graph is written as a coloured CFA and CDBG under `work/reprofile/tocumg/`. The CFA metadata field `graph_type` is the library's fixed label; the example records the graph as `megahit_fastg`.
+Measured scores and the error breakdown are in `RESULTS.md`. MEGAHIT uses the documented `--presets meta-sensitive` and `--keep-tmp-files`. The assembly graph is `megahit_toolkit contig2fastg` on the highest `k<int>.contigs.fa` (not `k<int>.final.contigs.fa`, which the toolkit writes as an empty FASTG). Reverse-complement FASTG records are dropped. The example does not replace a missing assembly graph with a 4-mer kNN. When MetaMetro imports, the same graph is written as a coloured CFA and CDBG under `<outdir>/work/reprofile/tocumg/`. The CFA metadata field `graph_type` is the library's fixed label; the example records the graph as `megahit_fastg`.
 
 ## Scores
 
-`work/metrics.tsv` compares Kraken2, Kaiju, and the current metaMalevich hypotheses to the simulated species read fractions. `r2` is the square of the Pearson correlation of those fractions. `presence_f1` is the set F1 of species with a non-zero fraction. Node F1 is filled when `minimap2` is on `PATH` (`-x asm20` when that preset is in the help text).
+`<outdir>/work/metrics.tsv` (in MetaMetro's output directory) compares Kraken2, Kaiju, and the current metaMalevich hypotheses to the simulated species read fractions. `r2` is the square of the Pearson correlation of those fractions. `presence_f1` is the set F1 of species with a non-zero fraction. Node F1 is filled when `minimap2` is on `PATH` (`-x asm20` when that preset is in the help text).
 
 `plot_errors.py` writes Altair charts to `figures/`. The samovar10 charts use the committed benchmark table and do not need this download.
+
+## Output directory
+
+`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('bacteria_species_20_heldout')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when `--outdir` is passed), not to an in-repo `examples/heldout_genera/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.

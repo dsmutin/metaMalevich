@@ -8,6 +8,9 @@ equals the unlabelled contig's true genus.
 
 from __future__ import annotations
 
+import argparse
+import os
+
 import csv
 import shutil
 import subprocess
@@ -25,7 +28,7 @@ from community import assembly_graph_from_fastg  # noqa: E402
 from metamalevich.tables import write_tsv  # noqa: E402
 
 EXAMPLE = ROOT / "examples" / "low75_enriched"
-WORK = EXAMPLE / "work"
+WORK = Path(os.environ.get("METAMALEVICH_EXAMPLE_WORK", str(EXAMPLE / "work")))
 
 
 def _parser():
@@ -84,7 +87,22 @@ def _truth(fasta: Path, paf_path: Path) -> dict[str, int]:
     return {node_id: genus_of[target] for node_id, (_matches, target) in best.items() if target in genus_of}
 
 
-def main() -> None:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=None,
+        help="Path to the MetaMetro work directory (overrides METAMALEVICH_EXAMPLE_WORK and examples/*/work).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    global WORK
+    args = _parse_args(argv)
+    if args.work is not None:
+        WORK = args.work
     parser = _parser()
     edges, sequences = assembly_graph_from_fastg((WORK / "megahit" / "assembly.fastg").read_text(encoding="utf-8", errors="replace"))
     calls = {}

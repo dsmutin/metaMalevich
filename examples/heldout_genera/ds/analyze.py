@@ -8,6 +8,9 @@ does not refit a resolver.
 
 from __future__ import annotations
 
+import argparse
+import os
+
 import math
 import sys
 from collections import Counter, defaultdict
@@ -50,7 +53,7 @@ def _load_taxonomy(dataset: str):
     if dataset == "samovar10":
         report = ROOT / "samovar10" / "kraken2" / "whole_contig.report"
     else:
-        report = ROOT / "examples" / dataset / "work" / "reprofile" / "contigs.report"
+        report = _dataset_work(dataset) / "reprofile" / "contigs.report"
     return parse_kraken_report(report.read_text(encoding="utf-8"), source="kraken2", version=report.name)
 
 
@@ -64,7 +67,7 @@ def _assignments(dataset: str, hypothesis: str) -> list[dict[str, str]]:
     if dataset == "samovar10":
         path = ROOT / "benchmark" / hypothesis / "samovar10" / "node_assignments.tsv"
     else:
-        path = ROOT / "examples" / dataset / "work" / "reprofile" / "assignments" / f"{hypothesis}.tsv"
+        path = _dataset_work(dataset) / "reprofile" / "assignments" / f"{hypothesis}.tsv"
     if not path.is_file():
         raise FileNotFoundError(path)
     return read_tsv(path)
@@ -82,7 +85,7 @@ def _edges(dataset: str) -> list[dict]:
             }
             for row in rows
         ]
-    fastg = ROOT / "examples" / dataset / "work" / "megahit" / "assembly.fastg"
+    fastg = _dataset_work(dataset) / "megahit" / "assembly.fastg"
     edges, _sequences = assembly_graph_from_fastg(fastg.read_text(encoding="utf-8", errors="replace"))
     return [
         {
@@ -106,7 +109,7 @@ def _evidence(dataset: str) -> dict[str, dict[str, float]]:
         from metamalevich.bench import _evidence_distributions, _group_counts
         from metamalevich.native import kraken_counts
 
-        work = ROOT / "examples" / dataset / "work" / "reprofile"
+        work = _dataset_work(dataset) / "reprofile"
         counts = _group_counts(read_tsv(work / "kraken_counts.tsv"))
         calls = {row["seq_id"]: int(row["taxon_id"]) for row in read_tsv(work / "kraken_calls.tsv")}
         taxonomy = _load_taxonomy(dataset)
@@ -415,7 +418,7 @@ def _taxon_table(dataset: str, taxonomy) -> list[dict]:
         path = ROOT / "benchmark" / "summary" / "abundance_compare.tsv"
         rows = [row for row in read_tsv(path) if row["dataset"] == "samovar10"]
     else:
-        path = ROOT / "examples" / dataset / "work" / "comparison.tsv"
+        path = _dataset_work(dataset) / "comparison.tsv"
         rows = read_tsv(path)
         return _taxon_from_comparison(rows, dataset)
     out = []
@@ -590,7 +593,40 @@ def _findings(dataset: str, tables: dict) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
+
+_WORK_OVERRIDE: Path | None = None
+
+
+def _dataset_work(dataset: str) -> Path:
+    base = _WORK_OVERRIDE
+    if base is None:
+        env = os.environ.get("METAMALEVICH_EXAMPLE_WORK")
+        if env:
+            base = Path(env)
+    if base is None:
+        return ROOT / "examples" / dataset / "work"
+    candidate = base / dataset / "work"
+    if candidate.exists():
+        return candidate
+    return base
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=None,
+        help="Path to the MetaMetro work directory (or parent containing <dataset>/work); overrides METAMALEVICH_EXAMPLE_WORK.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    global _WORK_OVERRIDE
+    args = _parse_args(argv)
+    if args.work is not None:
+        _WORK_OVERRIDE = args.work
     """Analyse samovar10, the held-out genera, and the half-strain subset."""
     analyze("samovar10")
     analyze("heldout_genera")

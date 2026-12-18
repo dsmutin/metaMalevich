@@ -8,6 +8,9 @@ otherwise the 4-mer label at the same threshold.
 
 from __future__ import annotations
 
+import argparse
+import os
+
 import csv
 import sys
 from collections import Counter, defaultdict
@@ -123,7 +126,7 @@ def _truth(example: Path, column: str) -> dict[int, float]:
         for row in csv.DictReader((example / "accessions.tsv").open(encoding="utf-8"), delimiter="\t")
     }
     counts: Counter = Counter()
-    for line in (example / "work" / "abundance.csv").read_text(encoding="utf-8").splitlines()[1:]:
+    for line in (_work_dir(example) / "abundance.csv").read_text(encoding="utf-8").splitlines()[1:]:
         if not line.strip():
             continue
         accession, raw = line.split(",")
@@ -149,7 +152,7 @@ def _l1(reads, placement, node_labels, parser, rank, truth) -> tuple[float, floa
 
 def score(example_name: str, rank: str, column: str, parser) -> list[dict]:
     example = ROOT / "examples" / example_name
-    work = example / "work"
+    work = _work_dir(example)
     edges, sequences = assembly_graph_from_fastg((work / "megahit" / "assembly.fastg").read_text(encoding="utf-8", errors="replace"))
     fasta = _fasta(work / "megahit" / "graph_nodes.fa")
     calls = {}
@@ -186,7 +189,40 @@ def score(example_name: str, rank: str, column: str, parser) -> list[dict]:
     return rows
 
 
-def main() -> None:
+
+_WORK_OVERRIDE: Path | None = None
+
+
+def _work_dir(example: Path) -> Path:
+    base = _WORK_OVERRIDE
+    if base is None:
+        env = os.environ.get("METAMALEVICH_EXAMPLE_WORK")
+        if env:
+            base = Path(env)
+    if base is None:
+        return example / "work"
+    candidate = base / example.name / "work"
+    if candidate.exists():
+        return candidate
+    return base
+
+
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=None,
+        help="Path to the MetaMetro work directory (or parent containing <dataset>/work); overrides METAMALEVICH_EXAMPLE_WORK.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    global _WORK_OVERRIDE
+    args = _parse_args(argv)
+    if args.work is not None:
+        _WORK_OVERRIDE = args.work
     parser = _parser()
     rows = []
     rows.extend(score("low75_enriched", "genus", "genus_taxid", parser))

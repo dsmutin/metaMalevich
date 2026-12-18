@@ -11,3 +11,7 @@ python examples/low75/run_example.py
 ```
 
 `examples/low75half/` keeps every other genus in this table (38 of 75, because 75 is odd) and reuses these FASTA files.
+
+## Output directory
+
+`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('3domain_genus_75')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when `--outdir` is passed), not to an in-repo `examples/low75/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.

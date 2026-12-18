@@ -9,6 +9,9 @@ Kraken-labelled contig in canonical 4-mer cosine.
 
 from __future__ import annotations
 
+import argparse
+import os
+
 import csv
 import shutil
 import subprocess
@@ -29,7 +32,7 @@ from metamalevich.composition_genus import canonical_4mer  # noqa: E402
 from metamalevich.tables import write_tsv  # noqa: E402
 
 EXAMPLE = ROOT / "examples" / "high100_enriched"
-WORK = EXAMPLE / "work"
+WORK = Path(os.environ.get("METAMALEVICH_EXAMPLE_WORK", str(EXAMPLE / "work")))
 
 
 def _parser():
@@ -184,7 +187,22 @@ def _graph(path: Path) -> tuple[list[dict], dict[str, str]]:
     return assembly_graph_from_fastg(path.read_text(encoding="utf-8", errors="replace"))
 
 
-def main() -> None:
+def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--work",
+        type=Path,
+        default=None,
+        help="Path to the MetaMetro work directory (overrides METAMALEVICH_EXAMPLE_WORK and examples/*/work).",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    global WORK
+    args = _parse_args(argv)
+    if args.work is not None:
+        WORK = args.work
     parser = _parser()
     final_edges, final_sequences = _graph(WORK / "megahit" / "assembly.fastg")
     initial_edges, initial_sequences = _graph(WORK / "megahit" / "initial_k21.fastg")

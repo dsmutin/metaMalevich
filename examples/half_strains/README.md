@@ -1,6 +1,6 @@
 # Half of the held-out strains
 
-Same simulation, databases, assembly, and reprofiling as `examples/heldout_genera`, on ten of the twenty downloaded strains. Genomes are not downloaded again and are not committed. Reads, indexes, and the assembly stay in `work/`.
+Same simulation, databases, assembly, and reprofiling as `examples/heldout_genera`, on ten of the twenty downloaded strains. Genomes are not downloaded again and are not committed. Reads, indexes, and the assembly are written by MetaMetro under its bench output directory (`default_outdir(spec)/work`, or `<outdir>/work` with `--outdir`).
 
 ## Which strains
 
@@ -30,3 +30,7 @@ python examples/half_strains/run_example.py
 ```
 
 Read allocation is again `random.Random(42).lognormvariate(0, 1.5)` and 100000 paired fragments. The draw is for these ten genomes, not a slice of the twenty-genome abundance table. Kraken2, Kaiju (`fetch_missing=False` on the pinned database FASTA), MEGAHIT `meta-sensitive`, the k141 FASTG, and the current resolvers are unchanged. Measured scores are in `RESULTS.md`.
+
+## Output directory
+
+`run_example.py` forwards to MetaMetro (`metametro.bench.legacy.main_for('bacteria_strain_10')`). Outputs are written to MetaMetro's `default_outdir(spec)/work` (`<MetaMetro>/data/bench/<name>/<assembler>/<properties>/work`, or `<outdir>/work` when `--outdir` is passed), not to an in-repo `examples/half_strains/work/` directory. Scripts under `ds/` accept `--work <path>` or `METAMALEVICH_EXAMPLE_WORK` pointing to that `work/` directory.
