@@ -112,3 +112,34 @@ def test_profile_posterior_intervals_exact_width_and_clamping() -> None:
     assert by_taxon[20]["abundance_ci_low"] == pytest.approx(0.0)
     assert by_taxon[20]["relative_abundance_ci_low"] == pytest.approx(0.0)
     assert by_taxon[20]["abundance_ci_high"] == pytest.approx(10.0 + half_width)
+
+
+def test_profile_nodes_computes_assigned_and_unclassified_reads_on_toy_graph() -> None:
+    """With read-to-node alignments on the toy graph, assigned_reads and unclassified_reads are non-zero and conserved."""
+    report = REPORT + "100.00\t2\t0\tS\t20\t  speciesB\n"
+    taxonomy = parse_kraken_report(report, source="toy", version="toy")
+    distributions = {
+        "n1": {10: 1.0},
+        "n2": {10: 0.6, 20: 0.2, 0: 0.2},
+        "n3": {},
+    }
+    lengths = {"n1": 100, "n2": 100, "n3": 100}
+    node_reads = {"n1": 50.0, "n2": 30.0, "n3": 20.0}
+    rows, summary = profile_nodes(
+        distributions,
+        lengths,
+        taxonomy,
+        node_reads=node_reads,
+        unmapped_reads=10.0,
+    )
+    by_taxon = {int(r["taxon_id"]): r for r in rows}
+    assert by_taxon[10]["assigned_reads"] == pytest.approx(50.0 + 18.0)
+    assert by_taxon[20]["assigned_reads"] == pytest.approx(6.0)
+    # unclassified: 20% of n2 (6) + all of n3 (20) + unmapped (10) = 36
+    assert summary["unclassified_reads"] == pytest.approx(36.0)
+    assert summary["read_weight"] == "node_reads"
+    total_assigned = sum(r["assigned_reads"] for r in rows)
+    assert total_assigned + summary["unclassified_reads"] == pytest.approx(110.0)
+
+    with pytest.raises(ValueError, match="negative"):
+        profile_nodes(distributions, lengths, taxonomy, node_reads={"n1": -1.0})

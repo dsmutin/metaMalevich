@@ -670,8 +670,16 @@ def _write_hypothesis(
     spec: dict,
     tocumg: dict,
     report_path: Path,
+    node_reads: dict[str, float] | None = None,
+    unmapped_reads: float = 0.0,
 ) -> dict:
-    rows, summary = profile_nodes(distributions, lengths, taxonomy)
+    rows, summary = profile_nodes(
+        distributions,
+        lengths,
+        taxonomy,
+        node_reads=node_reads,
+        unmapped_reads=unmapped_reads,
+    )
     scored_nodes = {node_id: dist for node_id, dist in distributions.items() if node_id in node_truth}
     scored_truth = {node_id: node_truth[node_id] for node_id in scored_nodes}
     classification = classification_scores(scored_nodes, scored_truth)
@@ -741,7 +749,7 @@ def _write_hypothesis(
         "graph_note": spec["graph_note"],
         "tocumg": tocumg,
         "metrics": metrics,
-        "unclassified_reads": 0,
+        "unclassified_reads": summary["unclassified_reads"],
     }
     (folder / "metrics.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     (folder / "summary.tsv").write_text(
