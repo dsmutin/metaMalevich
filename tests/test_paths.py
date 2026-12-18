@@ -108,3 +108,12 @@ def test_no_optional_placeholder_or_missing_vignettes_refs() -> None:
     assert "assert " in optional_text
     for rel in (".github/workflows/full-tests.yml", "CONTRIBUTING.md"):
         assert "vignettes/" not in (root / rel).read_text(encoding="utf-8"), rel
+
+
+def test_readme_distinguishes_base_and_enriched_example_reports() -> None:
+    """README.md states that *_enriched examples report ds/score.py neighbour/4-mer scores, not the 17 hypotheses."""
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "Example communities report the same hypotheses" not in readme
+    assert "ds/score.py" in readme
+    for name in ("low75_enriched", "low75half_enriched", "high100_enriched", "half100half_enriched"):
+        assert name in readme
