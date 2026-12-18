@@ -7,6 +7,8 @@ caller already passed a hard distribution.
 
 from __future__ import annotations
 
+import math
+
 from metamalevich.resolve import argmax_taxon
 from metamalevich.taxonomy import Taxonomy
 
@@ -33,6 +35,12 @@ def profile_nodes(
 
     ``estimated_abundance`` is assigned bases. ``relative_abundance`` divides
     by the sum of node lengths, so unclassified bases remain in the total.
+
+    Each taxon row also carries an analytical 95% posterior interval
+    (``abundance_ci_low``, ``abundance_ci_high``, ``relative_abundance_ci_low``,
+    ``relative_abundance_ci_high``) computed from the independent-node Bernoulli
+    variance ``sum_i L_i**2 * p_i * (1 - p_i)`` with ``z = 1.959963984540054``,
+    clamped to ``[0, total_length]`` (and ``[0, 1]`` for relative abundance).
     """
     bases: dict[int, float] = {}
     unique: dict[int, float] = {}
@@ -40,6 +48,7 @@ def profile_nodes(
     ambiguous: dict[int, float] = {}
     confidence_mass: dict[int, float] = {}
     confidence_bases: dict[int, float] = {}
+    variance: dict[int, float] = {}
     total_length = 0
     unclassified_bases = 0.0
     for node_id, distribution in distributions.items():
@@ -60,6 +69,8 @@ def profile_nodes(
             bases[taxon_id] = bases.get(taxon_id, 0.0) + portion
             confidence_mass[taxon_id] = confidence_mass.get(taxon_id, 0.0) + portion
             confidence_bases[taxon_id] = confidence_bases.get(taxon_id, 0.0) + length
+            p_clamped = min(max(prob, 0.0), 1.0)
+            variance[taxon_id] = variance.get(taxon_id, 0.0) + (length * length) * p_clamped * (1.0 - p_clamped)
             if kind == "unique":
                 unique[taxon_id] = unique.get(taxon_id, 0.0) + portion
             elif kind == "shared":
@@ -69,9 +80,13 @@ def profile_nodes(
         unclassified_bases += (1.0 - assigned) * length
     denominator = float(total_length) if total_length else 1.0
     rows = []
+    z_95 = 1.959963984540054
     for taxon_id in sorted(bases):
         assigned_bases = bases[taxon_id]
         conf_den = confidence_bases.get(taxon_id, 0.0)
+        sigma = math.sqrt(max(variance.get(taxon_id, 0.0), 0.0))
+        ci_low = max(0.0, assigned_bases - z_95 * sigma)
+        ci_high = min(float(total_length), assigned_bases + z_95 * sigma)
         rows.append(
             {
                 "taxon_id": taxon_id,
@@ -85,6 +100,10 @@ def profile_nodes(
                 "shared_bases": shared.get(taxon_id, 0.0),
                 "ambiguous_bases": ambiguous.get(taxon_id, 0.0),
                 "confidence": (confidence_mass[taxon_id] / conf_den) if conf_den else 0.0,
+                "abundance_ci_low": ci_low,
+                "abundance_ci_high": ci_high,
+                "relative_abundance_ci_low": ci_low / denominator,
+                "relative_abundance_ci_high": ci_high / denominator,
             }
         )
     summary = {

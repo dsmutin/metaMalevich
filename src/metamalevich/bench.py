@@ -125,6 +125,10 @@ PROFILE_COLUMNS = [
     "shared_bases",
     "ambiguous_bases",
     "confidence",
+    "abundance_ci_low",
+    "abundance_ci_high",
+    "relative_abundance_ci_low",
+    "relative_abundance_ci_high",
 ]
 
 

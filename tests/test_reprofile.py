@@ -47,3 +47,45 @@ def test_argmax_taxon_zero_is_partitioned_as_shared_with_zero_mass_unclassified(
     assert rows[0]["shared_bases"] == pytest.approx(30)
     assert rows[0]["unique_bases"] == pytest.approx(0)
     assert rows[0]["ambiguous_bases"] == pytest.approx(0)
+
+
+def test_posterior_interval_collapses_for_hard_labels_and_expands_for_soft_labels() -> None:
+    """Hard assignments have zero posterior variance; soft assignments have positive 95% CI width."""
+    taxonomy = parse_kraken_report(REPORT, source="toy", version="toy")
+    hard_rows, _ = profile_nodes({"n1": {10: 1.0}, "n2": {10: 1.0}}, {"n1": 100, "n2": 50}, taxonomy)
+    assert hard_rows[0]["abundance_ci_low"] == pytest.approx(150.0)
+    assert hard_rows[0]["abundance_ci_high"] == pytest.approx(150.0)
+    assert hard_rows[0]["relative_abundance_ci_low"] == pytest.approx(1.0)
+    assert hard_rows[0]["relative_abundance_ci_high"] == pytest.approx(1.0)
+
+    dists = {f"n{i}": {10: 0.6, 0: 0.4} for i in range(10)}
+    lengths = {f"n{i}": 100 for i in range(10)}
+    soft_rows, _ = profile_nodes(dists, lengths, taxonomy)
+    row = soft_rows[0]
+    assert 0.0 <= row["abundance_ci_low"] < row["assigned_bases"] < row["abundance_ci_high"] <= 1000.0
+    assert 0.0 <= row["relative_abundance_ci_low"] < row["relative_abundance"] < row["relative_abundance_ci_high"] <= 1.0
+
+
+def test_posterior_interval_covers_toy_true_profile() -> None:
+    """On the 3-node toy graph, the 95% posterior intervals cover the true relative abundances."""
+    from metamalevich.aggregate import normalize
+    from metamalevich.resolve import resolve
+    from metamalevich.toy import REPORT as TOY_REPORT
+
+    taxonomy = parse_kraken_report(TOY_REPORT, source="toy", version="toy-report")
+    evidence = {"n1": normalize({10: 10}), "n2": normalize({20: 6, 10: 4}), "n3": normalize({10: 10})}
+    edges = [
+        {"edge_id": "e1", "source": "n1", "target": "n2", "orientation": "++", "weight": 1.0},
+        {"edge_id": "e2", "source": "n2", "target": "n1", "orientation": "++", "weight": 1.0},
+        {"edge_id": "e3", "source": "n2", "target": "n3", "orientation": "++", "weight": 1.0},
+        {"edge_id": "e4", "source": "n3", "target": "n2", "orientation": "++", "weight": 1.0},
+    ]
+    lengths = {"n1": 100, "n2": 100, "n3": 100}
+    resolved = resolve(evidence, edges, "gated_neighbour")
+    rows, _ = profile_nodes(resolved, lengths, taxonomy)
+    by_taxon = {row["taxon_id"]: row for row in rows}
+    true_rel = {10: 1.0, 20: 0.0}
+    for taxon_id, truth in true_rel.items():
+        row = by_taxon[taxon_id]
+        assert row["relative_abundance_ci_low"] <= row["relative_abundance"] <= row["relative_abundance_ci_high"]
+        assert row["relative_abundance_ci_low"] <= truth <= row["relative_abundance_ci_high"]
