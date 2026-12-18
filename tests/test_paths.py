@@ -57,3 +57,33 @@ def test_recipe_declares_matching_metametro_and_imports() -> None:
     assert f"metametro {expected_version}" in run_deps
     imports = set(recipe["test"]["imports"])
     assert {"metamalevich", "metamalevich.bench", "metamalevich.tocumg", "metamalevich.solve"} <= imports
+
+
+def test_toy_readme_matches_toy_output() -> None:
+    """examples/toy/README.md documents the actual JSON produced by examples/toy/run.py."""
+    import json
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[1]
+    proc = subprocess.run(
+        [sys.executable, str(root / "examples" / "toy" / "run.py")],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    payload = json.loads(proc.stdout)
+    readme = (root / "examples" / "toy" / "README.md").read_text(encoding="utf-8")
+    assert payload["status"] == "ok"
+    assert '"status": "ok"' in readme
+    assert '"status": "baseline"' not in readme
+    assert f'"method": "{payload["method"]}"' in readme
+
+
+def test_contributing_architecture_lists_all_package_modules() -> None:
+    """CONTRIBUTING.md Architecture mentions every Python module under src/metamalevich/."""
+    root = Path(__file__).resolve().parents[1]
+    contrib = (root / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    modules = sorted(p.name for p in (root / "src" / "metamalevich").glob("*.py"))
+    missing = [name for name in modules if name not in contrib]
+    assert missing == [], f"modules missing from CONTRIBUTING.md: {missing}"

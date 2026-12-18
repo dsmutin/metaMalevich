@@ -1,5 +1,7 @@
 # Project Audit Report
 
+> **Historical snapshot (2026-09-24, `VERSION` 0.2.1, commits `f1a9514` / `82969a3` / `f38fcb6`):** Describes an earlier in-repo `run_example.py` pipeline that has since moved to MetaMetro. Kept for provenance; see `README.md` and `CONTRIBUTING.md` for the current architecture.
+
 **Date:** 2026-09-24
 **Repository:** metamalevich (`vaegbin_improved`)
 **Branch / commit:** master. Held-out example `f1a9514`. Leakage module `82969a3` (no `VERSION` change). FASTG scoring `f38fcb6` sets `VERSION` to 0.2.1.

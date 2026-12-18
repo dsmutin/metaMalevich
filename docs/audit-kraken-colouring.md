@@ -1,5 +1,7 @@
 # Audit of Kraken2 node colouring
 
+> **Historical snapshot (2026-09-23, pre-initial-push):** This audit predates the populated `dsmutin/metaMalevich` repository and wiki. Kept for provenance; see `README.md` and the wiki for the current repository state.
+
 ## metaMalevich remote
 
 `https://github.com/dsmutin/metaMalevich` was created on 2026-09-23 and is an empty Git repository (`size: 0`). The GitHub contents API returns 409 for the default branch, and the wiki clone has no pages yet. There is no Kraken2 colouring source in that remote.

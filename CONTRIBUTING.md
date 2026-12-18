@@ -7,19 +7,35 @@ English is required for every public function, class, module, CLI flag, data fil
 ## Architecture
 
 ```
-CLI (metamalevich.cli)
-  → baseline pipeline (metamalevich.baseline.run_pipeline)
-      → JSON result {status, ok, input_path}
+src/metamalevich/
+  __init__.py, __main__.py   package version (VERSION) and module entry point
+  cli.py                     CLI (`metamalevich`, `bench`, `solve`)
+  baseline.py, toy.py        three-node toy pipeline (`status`, `ok`, `input_path`)
+  bench.py                   samovar10 benchmark runner, caching, and hypothesis registry
+  solve.py                   MetaMetro bench build + colouring + resolver + gold metrics
+  bridge.py, tocumg.py       MetaMetro CFA / CDBG / ToCUMG integration
+  native.py                  on-demand C++ compilation (`cpp/kraken_count.cpp`, `cpp/kmer_knn.cpp`)
+  taxonomy.py, tables.py     NCBI TAXDUMP / Kraken report parsing and TSV helpers
+  evidence.py, aggregate.py  multi-label node evidence graph and aggregations
+  reprofile.py, evaluate.py  length-weighted profiles and benchmark metrics
+  plots.py                   Altair benchmark charts
+  flip.py, edge_cut.py       line-graph flip and edge-cut helpers
+  resolve.py                 core resolver dispatch (`hard`, `probability_sum`, `gated_neighbour`, `bayesian_edge`)
+  leakage.py, label_drop.py, confident_lock.py, unanimous_rescue.py,
+  genus_plurality.py, margin_mixture.py
+                             standalone graph and decision resolvers
+  composition_genus.py       4-mer cosine genus-transfer helper (used by `examples/*/ds/`)
 
-tests/          mandatory vs optional pytest
-examples/toy/   end-to-end run of the current (baseline) tool
-cite/           BibTeX for integrated third-party tools
-agents/         portable rules and skills (any IDE)
+tests/          mandatory (`-m mandatory`) and optional pytest suites
+examples/       toy example and MetaMetro-backed community examples + `ds/` scripts
+cpp/            C++ sources (`kraken_count.cpp`, `kmer_knn.cpp`)
+recipe/         conda-build recipe (`meta.yaml`)
+docs/           historical audit snapshots and data-preparation reports
 ```
 
 The wiki is not in this tree. It is [dsmutin/metaMalevich.wiki](https://github.com/dsmutin/metaMalevich/wiki), cloned beside this repository as `metaMalevich.wiki`.
 
-Replace baseline bodies with real implementations. Keep the documented return keys until you change the contract on the wiki page `Contracts` and the tests together.
+Keep documented return keys and public contracts in sync with the wiki page `Contracts` and the mandatory tests.
 
 ## Testing architecture
 
