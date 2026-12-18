@@ -21,7 +21,7 @@ src/metamalevich/
   plots.py                   Altair benchmark charts
   flip.py, edge_cut.py       line-graph flip and edge-cut helpers
   resolve.py                 core resolver dispatch (`hard`, `probability_sum`, `gated_neighbour`, `bayesian_edge`)
-  leakage.py, label_drop.py, confident_lock.py, unanimous_rescue.py,
+  leakage.py, leakage_guard.py, label_drop.py, confident_lock.py, unanimous_rescue.py,
   genus_plurality.py, margin_mixture.py
                              standalone graph and decision resolvers
   composition_genus.py       4-mer cosine genus-transfer helper (used by `examples/*/ds/`)
