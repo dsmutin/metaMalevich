@@ -22,7 +22,7 @@ Status: **Draft plan** (issue `#211` / `CAM1-98`), awaiting owner acceptance bef
 
 - **Internal baselines:** Score every GNN arm against all 17 existing `bench.HYPOTHESES` (`initial_colouring`, `probability_sum`, `lca`, `gated_neighbour`, `bayesian_edge`, `edge_union`, `leakage`, `leakage_flipped`, `label_drop`, `label_drop_flipped`, `logistic_drop`, `logistic_drop_flipped`, `confident_lock`, `unanimous_rescue`, `cut_then_leak`, `genus_plurality`, `margin_mixture`).
 - **External baselines:** Compare against Tier-1 annotators (Kraken2, Kaiju; Bracken/MetaPhlAn when available) and Tier-2 graph tools when benchmarked on the same splits.
-- **Model reuse:** Reuse the GCN, GraphSAGE, and GAT encoder implementations already built and tested in `ParaGVAE` via a thin adapter instead of duplicating PyTorch Geometric training code inside `metaMalevich`.
+- **Model reuse:** Reuse the GCN, GraphSAGE, and GAT encoder implementations already built and tested in `ParaGVAE` via a thin adapter instead of duplicating NumPy/SciPy GNN training code inside `metaMalevich`.
 
 ## 5. Metrics and promotion gates
 

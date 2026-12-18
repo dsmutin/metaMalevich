@@ -224,20 +224,29 @@ def species_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> dict[in
 
 def read_manifest_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> dict[int, float]:
     """Build relative species abundance from per-read taxon ids in a simulation manifest."""
+    if not rows:
+        raise ValueError("simulation manifest contains no read rows")
     weights: dict[int, float] = {}
+    has_len_flags: set[bool] = set()
     for row in rows:
         raw_taxon = row.get("taxon_id") or row.get("taxid") or row.get("species_taxid")
         if raw_taxon is None or str(raw_taxon).strip() == "":
             raise ValueError("simulation manifest row is missing a taxon_id column")
         taxon_id = _species_truth(taxonomy, int(raw_taxon))
-        raw_len = row.get("read_length") or row.get("length")
-        weight = float(raw_len) if raw_len not in (None, "") else 1.0
+        raw_len = row.get("read_length")
+        if raw_len in (None, ""):
+            raw_len = row.get("length")
+        has_len = raw_len not in (None, "")
+        has_len_flags.add(has_len)
+        weight = float(raw_len) if has_len else 1.0
         if weight < 0:
             raise ValueError(f"simulation manifest read weight must be non-negative, got {weight}")
         weights[taxon_id] = weights.get(taxon_id, 0.0) + weight
+    if len(has_len_flags) > 1:
+        raise ValueError("simulation manifest mixes rows with and without read_length/length")
     total = sum(weights.values())
     if total <= 0:
-        return {}
+        raise ValueError("simulation manifest total read weight must be positive")
     return {taxon_id: value / total for taxon_id, value in weights.items()}
 
 

@@ -46,7 +46,7 @@ graph TD
 | Further scored resolvers | `label_drop`, `confident_lock`, `unanimous_rescue`, `cut_then_leak`, `genus_plurality`, `margin_mixture` |
 | Absent | Coverage as a node colour; `composition_genus` in `bench.HYPOTHESES`; GCN, GraphSAGE, GAT; path-aware resolution; read-to-graph reassignment |
 
-Abundance scores are required to use the taxon id assigned to each read before simulation. The `samovar10` bench scores the shipped contig table and does not open `samovar10/reads/`. Example node F1 uses minimap2. The simulated taxon id stays out of any GCN graph and its colours; no GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth, and that fit is not a graph colouring.
+Abundance scores are required to use the taxon id assigned to each read before simulation. The `samovar10` bench reads per-read taxon ids from `samovar10/reads/simulation_manifest.tsv` when present (`bench.load_truth_abundance`), falling back to `ground_truth/genome_to_taxonomy.csv` and recording the active source in `metrics.yaml`. Example node F1 uses minimap2. The simulated taxon id stays out of any GCN graph and its colours; no GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth, and that fit is not a graph colouring.
 
 ## Install
 
