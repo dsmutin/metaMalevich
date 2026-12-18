@@ -36,7 +36,7 @@ Truth is the lognormal read fraction rolled to species. The two Shigella flexner
 
 Coverage-weighted rows (`length_times_multi`, MEGAHIT `_cov_` on the node id) are in `work/metrics.tsv`. The lowest L1 in that file is `genus_plurality` at 0.598609. Its node F1 is 0.40329, below `initial_colouring`. `initial_colouring_coverage` L1 is 0.63391, worse than length weighting. Coverage weight is not adopted as the library profile.
 
-On samovar10, `probability_sum` is the only hypothesis that improves both abundance L1 and species macro F1 relative to hard colouring. On this graph it does not: L1 rises from 0.629774 to 0.643788 and node F1 falls from 0.408121 to 0.399307. `gated_neighbour` and `bayesian_edge` move L1 by about 0.01 on 24 edges among 6439 nodes. No resolver parameter was changed.
+On samovar10 (`benchmark/summary/versus_initial.yaml`), six hypotheses improve both abundance L1 and species macro F1 relative to hard colouring (`genus_plurality`, `label_drop`, `margin_mixture`, `probability_sum`, `logistic_drop`, `unanimous_rescue`), with `genus_plurality` best (L1 `0.1237`, F1 `0.9230`, accuracy `0.9348`). On this graph it does not: L1 rises from 0.629774 to 0.643788 and node F1 falls from 0.408121 to 0.399307. `gated_neighbour` and `bayesian_edge` move L1 by about 0.01 on 24 edges among 6439 nodes. No resolver parameter was changed.
 
 ## Where the estimates fail
 

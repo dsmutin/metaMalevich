@@ -87,3 +87,14 @@ def test_contributing_architecture_lists_all_package_modules() -> None:
     modules = sorted(p.name for p in (root / "src" / "metamalevich").glob("*.py"))
     missing = [name for name in modules if name not in contrib]
     assert missing == [], f"modules missing from CONTRIBUTING.md: {missing}"
+
+
+def test_no_stale_probability_sum_only_hypothesis_claim() -> None:
+    """Committed RESULTS and audit docs do not claim probability_sum is the only beats_initial hypothesis."""
+    for rel in (
+        "examples/heldout_genera/RESULTS.md",
+        "docs/audit-kraken-colouring.md",
+    ):
+        text = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+        assert "is the only hypothesis" not in text, rel
+        assert "genus_plurality" in text, rel
