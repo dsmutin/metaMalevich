@@ -34,3 +34,26 @@ def test_installed_metametro_matches_the_pin() -> None:
     pinned = re.fullmatch(r"metametro==(\S+)", requirements[0].replace(" ", ""))
     assert pinned, requirements[0]
     assert metadata.version("metametro") == pinned.group(1)
+
+
+
+def test_recipe_declares_matching_metametro_and_imports() -> None:
+    """recipe/meta.yaml pins the same metametro version and imports the MetaMetro-backed modules."""
+    import yaml
+
+    requirements = [req for req in metadata.requires("metamalevich") or [] if req.startswith("metametro")]
+    pinned = re.fullmatch(r"metametro==(\S+)", requirements[0].replace(" ", ""))
+    assert pinned
+    expected_version = pinned.group(1)
+
+    recipe_path = Path(__file__).resolve().parents[1] / "recipe" / "meta.yaml"
+    cleaned = "\n".join(
+        line
+        for line in recipe_path.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith("{%") and "{{ version }}" not in line
+    )
+    recipe = yaml.safe_load(cleaned)
+    run_deps = recipe["requirements"]["run"]
+    assert f"metametro {expected_version}" in run_deps
+    imports = set(recipe["test"]["imports"])
+    assert {"metamalevich", "metamalevich.bench", "metamalevich.tocumg", "metamalevich.solve"} <= imports

@@ -27,11 +27,15 @@ requirements:
     - pyyaml 6.0.3
     - pandas 3.0.6
     - altair 6.2.2
+    - metametro 0.30.8
     - gxx_linux-64 16.2.0
 
 test:
   imports:
     - metamalevich
+    - metamalevich.bench
+    - metamalevich.tocumg
+    - metamalevich.solve
   commands:
     - metamalevich --version
 

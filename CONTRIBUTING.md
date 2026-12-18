@@ -72,7 +72,7 @@ conda env create -f environment.yml
 conda activate metamalevich
 ```
 
-`metametro` ([dsmutin/MetaMetro](https://github.com/dsmutin/MetaMetro)) is a required dependency with an exact version in `pyproject.toml`. `environment.yml` installs it from the `external/MetaMetro` submodule, then installs metamalevich. Change that version and the submodule commit together; `tests/test_paths.py` checks that they match. Benches and colouring methods are implemented there. Example scripts that walk NCBI read `TAXDUMP` and `SAMOVAR_SRC`. If either is unset, they stop.
+`metametro` ([dsmutin/MetaMetro](https://github.com/dsmutin/MetaMetro)) is a required dependency with an exact version in both `pyproject.toml` and `recipe/meta.yaml`. Because `metametro` is not published on PyPI or conda-forge, `environment.yml` installs it from the `external/MetaMetro` submodule before installing `metamalevich`. For a standalone `pip install .`, install `external/MetaMetro` first; for `conda-build`, provide a local or channel `metametro` package built from the pinned submodule commit. Change the version pin in `pyproject.toml`, `recipe/meta.yaml`, and the submodule commit together; `tests/test_paths.py` checks that they match. Benches and colouring methods are implemented there. Example scripts that walk NCBI read `TAXDUMP` and `SAMOVAR_SRC`. If either is unset, they stop.
 
 ## GitHub
 
