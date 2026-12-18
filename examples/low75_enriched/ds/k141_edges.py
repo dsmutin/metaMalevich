@@ -28,7 +28,12 @@ from community import assembly_graph_from_fastg  # noqa: E402
 from metamalevich.tables import write_tsv  # noqa: E402
 
 EXAMPLE = ROOT / "examples" / "low75_enriched"
-WORK = Path(os.environ.get("METAMALEVICH_EXAMPLE_WORK", str(EXAMPLE / "work")))
+def _resolve_work(raw: Path) -> Path:
+    candidate = raw / EXAMPLE.name / "work"
+    return candidate if candidate.exists() else raw
+
+
+WORK = _resolve_work(Path(os.environ.get("METAMALEVICH_EXAMPLE_WORK", str(EXAMPLE / "work"))))
 
 
 def _parser():
@@ -102,8 +107,7 @@ def main(argv: list[str] | None = None) -> None:
     global WORK
     args = _parse_args(argv)
     if args.work is not None:
-        candidate = args.work / EXAMPLE.name / "work"
-        WORK = candidate if candidate.exists() else args.work
+        WORK = _resolve_work(args.work)
     parser = _parser()
     edges, sequences = assembly_graph_from_fastg((WORK / "megahit" / "assembly.fastg").read_text(encoding="utf-8", errors="replace"))
     calls = {}

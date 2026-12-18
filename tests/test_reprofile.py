@@ -89,3 +89,26 @@ def test_posterior_interval_covers_toy_true_profile() -> None:
         row = by_taxon[taxon_id]
         assert row["relative_abundance_ci_low"] <= row["relative_abundance"] <= row["relative_abundance_ci_high"]
         assert row["relative_abundance_ci_low"] <= truth <= row["relative_abundance_ci_high"]
+
+
+def test_profile_posterior_intervals_exact_width_and_clamping() -> None:
+    """Analytical 95% CI uses z=1.959963984540054 and clamps to [0, total_length] and [0, 1]."""
+    import math
+
+    report = REPORT + "100.00\t2\t0\tS\t20\t  speciesB\n"
+    taxonomy = parse_kraken_report(report, source="toy", version="toy")
+    rows, _summary = profile_nodes(
+        {
+            "n1": {10: 0.9, 20: 0.1},
+        },
+        {"n1": 100},
+        taxonomy,
+    )
+    by_taxon = {int(r["taxon_id"]): r for r in rows}
+    half_width = 1.959963984540054 * math.sqrt(100.0 * 100.0 * 0.9 * 0.1)
+    assert by_taxon[10]["abundance_ci_low"] == pytest.approx(90.0 - half_width)
+    assert by_taxon[10]["abundance_ci_high"] == pytest.approx(100.0)
+    assert by_taxon[10]["relative_abundance_ci_high"] == pytest.approx(1.0)
+    assert by_taxon[20]["abundance_ci_low"] == pytest.approx(0.0)
+    assert by_taxon[20]["relative_abundance_ci_low"] == pytest.approx(0.0)
+    assert by_taxon[20]["abundance_ci_high"] == pytest.approx(10.0 + half_width)

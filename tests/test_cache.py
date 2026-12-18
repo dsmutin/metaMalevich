@@ -64,3 +64,13 @@ def test_kraken_and_graph_cache_invalidate_when_fasta_content_changes(tmp_path: 
 
     assert cache_is_fresh(counts, kraken_cache_signature(kraken, fasta)) is False
     assert cache_is_fresh(edges, graph_cache_signature(fasta, top_k=8, min_sim=0.15, max_nodes=2000)) is False
+
+    # Refresh Kraken signature, then overwrite Kraken input with same size and mtime
+    k_sig2 = kraken_cache_signature(kraken, fasta)
+    write_cache_signature(counts, k_sig2)
+    assert cache_is_fresh(counts, kraken_cache_signature(kraken, fasta)) is True
+    kraken_stat = kraken.stat()
+    kraken.write_text("C\tn1\t20\t12\t20:4\n", encoding="utf-8")
+    os.utime(kraken, ns=(kraken_stat.st_atime_ns, kraken_stat.st_mtime_ns))
+    assert kraken.stat().st_size == kraken_stat.st_size
+    assert cache_is_fresh(counts, kraken_cache_signature(kraken, fasta)) is False

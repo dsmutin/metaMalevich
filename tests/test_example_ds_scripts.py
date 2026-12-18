@@ -78,3 +78,6 @@ def test_ds_scripts_resolve_work_override_for_direct_and_parent_dirs(tmp_path: P
     with pytest.raises(SystemExit):
         mod_a.main(["--work", str(parent)])
     assert mod_a.WORK == parent / "high100" / "work"
+    monkeypatch.setenv("METAMALEVICH_EXAMPLE_WORK", str(parent))
+    mod_a_env = _load_module("examples/high100/ds/score_family.py")
+    assert mod_a_env.WORK == parent / "high100" / "work"
