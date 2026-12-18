@@ -40,4 +40,4 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 ## Checks that are not met yet
 
 - [x] Abundance scores read per-read taxon ids from `samovar10/reads/simulation_manifest.tsv` when present (`bench.load_truth_abundance`), fall back to `ground_truth/genome_to_taxonomy.csv` otherwise, and record `truth_abundance_source` and `truth_abundance_kind` in `metrics.yaml` (#229). Example node F1 uses minimap2.
-- [ ] The simulated taxon id stays out of a GCN graph and its colours. No GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth.
+- [x] Automated guard against truth/simulated taxon id leakage into trainable model features or graph edges (`leakage_guard.require_no_truth_leakage`, `tests/test_leakage_guard.py`, #267). No GCN is built yet; `examples/low75/ds/colour_features.py` remains an exploratory DS script.

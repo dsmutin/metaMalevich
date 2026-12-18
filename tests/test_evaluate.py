@@ -176,3 +176,30 @@ def test_load_truth_abundance_prefers_reads_manifest_and_records_source(tmp_path
     manifest = yaml.safe_load((out / "probability_sum" / "samovar10" / "metrics.yaml").read_text(encoding="utf-8"))
     assert manifest["truth_abundance_source"] == "samovar10/reads/simulation_manifest.tsv"
     assert manifest["truth_abundance_kind"] == "per_read_taxon_id"
+
+
+def test_read_manifest_abundance_rejects_empty_and_mixed_length_rows() -> None:
+    """Empty manifests and partially populated read_length columns raise ValueError."""
+    from metamalevich.bench import read_manifest_abundance
+
+    taxonomy = _species_taxonomy()
+    with pytest.raises(ValueError, match="no read rows"):
+        read_manifest_abundance([], taxonomy)
+    with pytest.raises(ValueError, match="mixes rows"):
+        read_manifest_abundance(
+            [
+                {"read_id": "r1", "taxon_id": "10", "read_length": "150"},
+                {"read_id": "r2", "taxon_id": "20", "read_length": ""},
+            ],
+            taxonomy,
+        )
+
+
+def test_read_manifest_abundance_rejects_nan_and_inf_read_length() -> None:
+    """Non-finite read_length values (nan/inf) raise ValueError."""
+    from metamalevich.bench import read_manifest_abundance
+
+    taxonomy = _species_taxonomy()
+    for bad in ("nan", "inf", "-inf"):
+        with pytest.raises(ValueError, match="finite"):
+            read_manifest_abundance([{"taxon_id": "562", "read_length": bad}], taxonomy)

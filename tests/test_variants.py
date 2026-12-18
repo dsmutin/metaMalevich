@@ -158,3 +158,17 @@ def test_every_hypothesis_satisfies_invariant_i4(hypothesis: str) -> None:
         assert isinstance(dist, dict) and dist
         assert all(isinstance(k, int) and v >= 0.0 for k, v in dist.items())
         assert sum(dist.values()) == pytest.approx(1.0)
+
+
+def test_logistic_drop_hypothesis_parameters_match_function_defaults() -> None:
+    """HYPOTHESIS_PARAMETERS records all logistic_label_drop hyperparameters matching its defaults."""
+    import inspect
+    from metamalevich.bench import HYPOTHESIS_PARAMETERS
+    from metamalevich.label_drop import logistic_label_drop
+
+    sig = inspect.signature(logistic_label_drop)
+    for name in ("logistic_drop", "logistic_drop_flipped"):
+        params = HYPOTHESIS_PARAMETERS[name]
+        for key in ("iterations", "step", "l2", "threshold"):
+            assert key in params, f"{name} missing {key}"
+            assert params[key] == sig.parameters[key].default

@@ -17,7 +17,7 @@ The Python package and the conda environment are named `metamalevich`. Concepts 
 2. Build the graph the resolver is allowed to use. The `samovar10` bench rebuilds a canonical 4-mer cosine k-nearest-neighbour graph (`top_k=8`, `min_sim=0.15`) with `cpp/kmer_knn`. Example communities use the MEGAHIT assembly graph (`megahit_toolkit contig2fastg` on the kept `k<int>.contigs.fa`). That FASTG is the assembler edge list. A second graph, when one is built, is computed from those contig sequences and is labelled as such.
 3. Store node colours and edge colours separately. An edge colour is the renormalized minimum of the two endpoint distributions. [MetaMetro](https://github.com/dsmutin/MetaMetro) writes the coloured graph as a CFA and then a CDBG. Topology is checked after colouring.
 4. Run a named resolver. Each one returns a full distribution per node. Graph-free methods are the hard call, `probability_sum`, and LCA. Graph methods add an edge colour, a decaying neighbour signal, a line-graph flip, a logistic filter fit on pseudo-labels, and the lock, rescue, and mixture rules in `todo.md`. The library machine-learning method is that logistic filter. A GCN is not in this tree. Parameters are recorded with the hypothesis.
-5. Write a length-weighted profile. Relative abundance is the share of contig bases. Coverage is not an input and is not a colour channel. Nodes are split into unique, shared, ambiguous, and unclassified. On `samovar10`, a hypothesis beats the hard colouring only when L1 falls and macro F1 rises. Example communities report the same hypotheses at the rank in the table below. Read-level baselines are Kraken2 and Kaiju, scored against the simulation abundance table.
+5. Write a length-weighted profile. Relative abundance is the share of contig bases. Coverage is not an input and is not a colour channel. Nodes are split into unique, shared, ambiguous, and unclassified. On `samovar10`, a hypothesis beats the hard colouring only when L1 falls and macro F1 rises. Base example communities (`heldout_genera`, `half_strains`, `low75`, `low75half`, `high100`, `half100half`) report the same 17 assembly hypotheses plus read-level Kraken2 and Kaiju baselines at the rank in the table below; the four `*_enriched` communities report read-level Kraken2/Kaiju baselines together with `k141`/`k21` FASTG neighbour-fill and 4-mer graph scores from `ds/score.py`.
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'fontSize': '16px', 'fontFamily': 'arial', 'primaryColor': '#fff', 'primaryTextColor': '#000', 'primaryBorderColor': '#000', 'lineColor': '#000', 'secondaryColor': '#fff', 'tertiaryColor': '#fff'}}}%%
@@ -46,7 +46,7 @@ graph TD
 | Further scored resolvers | `label_drop`, `confident_lock`, `unanimous_rescue`, `cut_then_leak`, `genus_plurality`, `margin_mixture` |
 | Absent | Coverage as a node colour; `composition_genus` in `bench.HYPOTHESES`; GCN, GraphSAGE, GAT; path-aware resolution; read-to-graph reassignment |
 
-Abundance scores are required to use the taxon id assigned to each read before simulation. The `samovar10` bench scores the shipped contig table and does not open `samovar10/reads/`. Example node F1 uses minimap2. The simulated taxon id stays out of any GCN graph and its colours; no GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth, and that fit is not a graph colouring.
+Abundance scores are required to use the taxon id assigned to each read before simulation. The `samovar10` bench reads per-read taxon ids from `samovar10/reads/simulation_manifest.tsv` when present (`bench.load_truth_abundance`), falling back to `ground_truth/genome_to_taxonomy.csv` and recording the active source in `metrics.yaml`. Example node F1 uses minimap2. The simulated taxon id stays out of any GCN graph and its colours; no GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth, and that fit is not a graph colouring.
 
 ## Install
 
@@ -79,12 +79,14 @@ With no command, the CLI runs a three-node toy and prints JSON. `bench` reads Kr
 
 Genomes, reads, and indexes are not committed. Each directory's README is the protocol. Scores are in that directory's `RESULTS.md`, at the rank the design can still match.
 
-| Example | Score rank | Design |
-|---------|------------|--------|
-| `examples/toy` | — | Three nodes. Neighbour mixing must beat the hard colouring on L1. |
-| `samovar10`, `examples/heldout_genera`, `examples/half_strains` | species | The simulated species is in the reference. |
-| `examples/low75`, `examples/low75half`, `examples/low75_enriched`, `examples/low75half_enriched` | genus | The database species is a different species of the same genus. Enriched runs use the same genera at 10× read depth. |
-| `examples/high100`, `examples/half100half`, `examples/high100_enriched`, `examples/half100half_enriched` | family | Communities are paired inside a family, including pairs from different genera. Enriched runs use the same families at 10× read depth. |
+| Example | Score rank | Reported methods | Design |
+|---------|------------|------------------|--------|
+| `examples/toy` | — | `gated_neighbour` vs `initial_colouring` | Three nodes. Neighbour mixing must beat the hard colouring on L1. |
+| `samovar10`, `examples/heldout_genera`, `examples/half_strains` | species | 17 assembly hypotheses (+ Kraken2/Kaiju read baselines in examples) | The simulated species is in the reference. |
+| `examples/low75`, `examples/low75half` | genus | 17 assembly hypotheses + Kraken2/Kaiju read baselines | The database species is a different species of the same genus. |
+| `examples/low75_enriched`, `examples/low75half_enriched` | genus | Read-level Kraken2/Kaiju + `k141`/`k21` FASTG neighbour-fill & 4-mer graph (`ds/score.py`) | Same genera at 10× read depth. |
+| `examples/high100`, `examples/half100half` | family | 17 assembly hypotheses + Kraken2/Kaiju read baselines | Communities are paired inside a family, including pairs from different genera. |
+| `examples/high100_enriched`, `examples/half100half_enriched` | family | Read-level Kraken2/Kaiju + `k141`/`k21` FASTG neighbour-fill & 4-mer graph (`ds/score.py`) | Same families at 10× read depth. |
 
 `examples/heldout_genera/` builds twenty simulated assemblies and uses twenty held-out assemblies as the Kraken2 and Kaiju databases. `examples/half_strains/` repeats that pipeline on every other strain. `examples/low75/` uses 25 genera each of bacteria, archaea, and viruses. `examples/low75half/` keeps every other of those genera. `examples/high100/` uses 25 families each of bacteria, archaea, viruses, and small eukaryotes, two genomes per family. `examples/half100half/` keeps every other of those families.
 

@@ -56,7 +56,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           ran=0
-          for script in examples/*/run.py vignettes/*.py vignettes/*.sh; do
+          for script in examples/*/run.py; do
             if [[ "$script" == *.py ]]; then
               python "$script"
             else

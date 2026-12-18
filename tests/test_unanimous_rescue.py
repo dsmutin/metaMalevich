@@ -127,3 +127,19 @@ def test_node_without_positive_outgoing_neighbour_is_unchanged() -> None:
     taxonomy, distributions, edges = _scene()
     result = unanimous_rescue(distributions, edges, taxonomy)
     assert result["isolated"] == {11: 0.5, 12: 0.25, 21: 0.25}
+
+
+def test_unanimous_rescue_changes_at_least_one_node_argmax_relative_to_probability_sum() -> None:
+    """unanimous_rescue changes both distribution and argmax on at least one uncertain node."""
+    from metamalevich.resolve import argmax_taxon
+
+    taxonomy, distributions, edges = _scene()
+    resolved = unanimous_rescue(distributions, edges, taxonomy)
+    changed_nodes = [n for n in distributions if resolved[n] != distributions[n]]
+    changed_argmax = [
+        n for n in distributions if argmax_taxon(resolved[n])[0] != argmax_taxon(distributions[n])[0]
+    ]
+    assert len(changed_nodes) >= 1
+    assert "uncertain" in changed_argmax
+    assert argmax_taxon(distributions["uncertain"])[0] == 11
+    assert argmax_taxon(resolved["uncertain"])[0] == 12

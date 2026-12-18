@@ -87,3 +87,61 @@ def test_contributing_architecture_lists_all_package_modules() -> None:
     modules = sorted(p.name for p in (root / "src" / "metamalevich").glob("*.py"))
     missing = [name for name in modules if name not in contrib]
     assert missing == [], f"modules missing from CONTRIBUTING.md: {missing}"
+
+
+def test_no_stale_probability_sum_only_hypothesis_claim() -> None:
+    """Committed RESULTS and audit docs do not claim probability_sum is the only beats_initial hypothesis."""
+    for rel in (
+        "examples/heldout_genera/RESULTS.md",
+        "docs/audit-kraken-colouring.md",
+    ):
+        text = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+        assert "is the only hypothesis" not in text, rel
+        assert "genus_plurality" in text, rel
+
+
+def test_no_optional_placeholder_or_missing_vignettes_refs() -> None:
+    """tests/test_optional.py has real assertions and no file references missing vignettes/."""
+    root = Path(__file__).resolve().parents[1]
+    optional_text = (root / "tests" / "test_optional.py").read_text(encoding="utf-8")
+    assert "test_optional_placeholder" not in optional_text
+    assert "assert " in optional_text
+    for rel in (".github/workflows/full-tests.yml", "CONTRIBUTING.md"):
+        assert "vignettes/" not in (root / rel).read_text(encoding="utf-8"), rel
+
+
+def test_readme_distinguishes_base_and_enriched_example_reports() -> None:
+    """README.md states that *_enriched examples report ds/score.py neighbour/4-mer scores, not the 17 hypotheses."""
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+    assert "Example communities report the same hypotheses" not in readme
+    assert "ds/score.py" in readme
+    for name in ("low75_enriched", "low75half_enriched", "high100_enriched", "half100half_enriched"):
+        assert name in readme
+
+
+def test_samovar10_changed_nodes_table_matches_committed_assignments() -> None:
+    """RESULTS.md records exact samovar10 changed-node counts vs probability_sum and explains 0-node no-ops."""
+    import csv
+
+    root = Path(__file__).resolve().parents[1]
+    bench = root / "benchmark"
+
+    def _load(name: str) -> dict[str, tuple[int, float]]:
+        with (bench / name / "samovar10" / "node_assignments.tsv").open(encoding="utf-8") as handle:
+            return {
+                row["node_id"]: (int(row["taxon_id"]), float(row["probability"]))
+                for row in csv.DictReader(handle, delimiter="\t")
+            }
+
+    base = _load("probability_sum")
+    results_md = (root / "examples" / "heldout_genera" / "RESULTS.md").read_text(encoding="utf-8")
+    for hyp_dir in sorted(bench.iterdir()):
+        if hyp_dir.name == "summary" or not hyp_dir.is_dir():
+            continue
+        cur = _load(hyp_dir.name)
+        changed_any = sum(1 for k in base if cur[k] != base[k])
+        changed_tax = sum(1 for k in base if cur[k][0] != base[k][0])
+        changed_prob = sum(1 for k in base if cur[k][1] != base[k][1])
+        expected_row = f"| `{hyp_dir.name}` | {changed_any} | {changed_tax} | {changed_prob} |"
+        assert expected_row in results_md, expected_row
+    assert "exact no-ops on `samovar10`" in results_md

@@ -112,3 +112,77 @@ def test_profile_posterior_intervals_exact_width_and_clamping() -> None:
     assert by_taxon[20]["abundance_ci_low"] == pytest.approx(0.0)
     assert by_taxon[20]["relative_abundance_ci_low"] == pytest.approx(0.0)
     assert by_taxon[20]["abundance_ci_high"] == pytest.approx(10.0 + half_width)
+
+
+def test_profile_nodes_computes_assigned_and_unclassified_reads_on_toy_graph() -> None:
+    """With read-to-node alignments on the toy graph, assigned_reads and unclassified_reads are non-zero and conserved."""
+    report = REPORT + "100.00\t2\t0\tS\t20\t  speciesB\n"
+    taxonomy = parse_kraken_report(report, source="toy", version="toy")
+    distributions = {
+        "n1": {10: 1.0},
+        "n2": {10: 0.6, 20: 0.2, 0: 0.2},
+        "n3": {},
+    }
+    lengths = {"n1": 100, "n2": 100, "n3": 100}
+    node_reads = {"n1": 50.0, "n2": 30.0, "n3": 20.0}
+    rows, summary = profile_nodes(
+        distributions,
+        lengths,
+        taxonomy,
+        node_reads=node_reads,
+        unmapped_reads=10.0,
+    )
+    by_taxon = {int(r["taxon_id"]): r for r in rows}
+    assert by_taxon[10]["assigned_reads"] == pytest.approx(50.0 + 18.0)
+    assert by_taxon[20]["assigned_reads"] == pytest.approx(6.0)
+    # unclassified: 20% of n2 (6) + all of n3 (20) + unmapped (10) = 36
+    assert summary["unclassified_reads"] == pytest.approx(36.0)
+    assert summary["read_weight"] == "node_reads"
+    total_assigned = sum(r["assigned_reads"] for r in rows)
+    assert total_assigned + summary["unclassified_reads"] == pytest.approx(110.0)
+
+    with pytest.raises(ValueError, match="negative"):
+        profile_nodes(distributions, lengths, taxonomy, node_reads={"n1": -1.0})
+
+
+def test_profile_nodes_clamps_unclassified_reads_when_probs_exceed_one() -> None:
+    """Unnormalized posteriors summing above 1 never yield negative unclassified_reads."""
+    from metamalevich.taxonomy import Taxon, Taxonomy
+    taxonomy = Taxonomy([Taxon(1, None, 'R', 'root', 't', '1'), Taxon(562, 1, 'S', 'Escherichia coli', 't', '1'), Taxon(1280, 1, 'S', 'Staphylococcus aureus', 't', '1')], source='t', version='1')
+    _rows, summary = profile_nodes(
+        {"n1": {562: 0.8, 1280: 0.5}},
+        {"n1": 100},
+        taxonomy,
+        node_reads={"n1": 20},
+        unmapped_reads=3,
+    )
+    assert summary["unclassified_reads"] == pytest.approx(3.0)
+    assert summary["unclassified_bases"] == pytest.approx(0.0)
+
+
+def test_write_hypothesis_records_unclassified_reads_in_metrics_yaml(tmp_path: Path) -> None:
+    """bench._write_hypothesis forwards node_reads/unmapped_reads into metrics.yaml."""
+    import yaml
+    from metamalevich.bench import _write_hypothesis
+
+    from metamalevich.taxonomy import Taxon, Taxonomy
+    taxonomy = Taxonomy([Taxon(1, None, 'R', 'root', 't', '1'), Taxon(562, 1, 'S', 'Escherichia coli', 't', '1'), Taxon(1280, 1, 'S', 'Staphylococcus aureus', 't', '1')], source='t', version='1')
+    _write_hypothesis(
+        dataset="toy",
+        spec={"report": "toy.report", "abundance": "toy.csv", "graph_note": "toy"},
+        hypothesis="probability_sum",
+        distributions={"n1": {562: 0.75}, "n2": {}},
+        lengths={"n1": 100, "n2": 50},
+        node_truth={"n1": 562, "n2": 562},
+        truth_abundance={562: 1.0},
+        edges=[],
+        taxonomy=taxonomy,
+        tocumg={"n_nodes": 2, "n_edges": 0},
+        benchmark=tmp_path,
+        report_path=tmp_path / "toy.report",
+        node_reads={"n1": 40, "n2": 10},
+        unmapped_reads=5,
+    )
+    manifest = yaml.safe_load((tmp_path / "probability_sum" / "toy" / "metrics.yaml").read_text(encoding="utf-8"))
+    assert manifest["unclassified_reads"] == pytest.approx(25.0)
+    assert "from node_reads" in manifest["profiling_method"]

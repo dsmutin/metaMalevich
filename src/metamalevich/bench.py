@@ -8,6 +8,8 @@ not in the bundle, so edge ids here are new and are not joined to
 
 from __future__ import annotations
 
+import math
+
 import hashlib
 
 from pathlib import Path
@@ -100,11 +102,17 @@ HYPOTHESIS_PARAMETERS = {
     "logistic_drop": {
         "graph": "contig",
         "fit": "pseudo-label neighbour agreement",
+        "iterations": 200,
+        "step": 0.5,
+        "l2": 1.0,
         "threshold": 0.5,
     },
     "logistic_drop_flipped": {
         "graph": "line",
         "fit": "pseudo-label neighbour agreement",
+        "iterations": 200,
+        "step": 0.5,
+        "l2": 1.0,
         "threshold": 0.5,
     },
     "confident_lock": {"graph": "contig", "confident": 0.8, "vote_min": 0.75, "genus": "same"},
@@ -218,20 +226,29 @@ def species_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> dict[in
 
 def read_manifest_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> dict[int, float]:
     """Build relative species abundance from per-read taxon ids in a simulation manifest."""
+    if not rows:
+        raise ValueError("simulation manifest contains no read rows")
     weights: dict[int, float] = {}
+    has_len_flags: set[bool] = set()
     for row in rows:
         raw_taxon = row.get("taxon_id") or row.get("taxid") or row.get("species_taxid")
         if raw_taxon is None or str(raw_taxon).strip() == "":
             raise ValueError("simulation manifest row is missing a taxon_id column")
         taxon_id = _species_truth(taxonomy, int(raw_taxon))
-        raw_len = row.get("read_length") or row.get("length")
-        weight = float(raw_len) if raw_len not in (None, "") else 1.0
-        if weight < 0:
-            raise ValueError(f"simulation manifest read weight must be non-negative, got {weight}")
+        raw_len = row.get("read_length")
+        if raw_len in (None, ""):
+            raw_len = row.get("length")
+        has_len = raw_len not in (None, "")
+        has_len_flags.add(has_len)
+        weight = float(raw_len) if has_len else 1.0
+        if not math.isfinite(weight) or weight < 0:
+            raise ValueError(f"simulation manifest read weight must be finite and non-negative, got {weight}")
         weights[taxon_id] = weights.get(taxon_id, 0.0) + weight
+    if len(has_len_flags) > 1:
+        raise ValueError("simulation manifest mixes rows with and without read_length/length")
     total = sum(weights.values())
     if total <= 0:
-        return {}
+        raise ValueError("simulation manifest total read weight must be positive")
     return {taxon_id: value / total for taxon_id, value in weights.items()}
 
 
@@ -664,8 +681,16 @@ def _write_hypothesis(
     spec: dict,
     tocumg: dict,
     report_path: Path,
+    node_reads: dict[str, float] | None = None,
+    unmapped_reads: float = 0.0,
 ) -> dict:
-    rows, summary = profile_nodes(distributions, lengths, taxonomy)
+    rows, summary = profile_nodes(
+        distributions,
+        lengths,
+        taxonomy,
+        node_reads=node_reads,
+        unmapped_reads=unmapped_reads,
+    )
     scored_nodes = {node_id: dist for node_id, dist in distributions.items() if node_id in node_truth}
     scored_truth = {node_id: node_truth[node_id] for node_id in scored_nodes}
     classification = classification_scores(scored_nodes, scored_truth)
@@ -726,7 +751,11 @@ def _write_hypothesis(
             **resolver_parameters(hypothesis),
             **HYPOTHESIS_PARAMETERS.get(hypothesis, {}),
         },
-        "profiling_method": "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle",
+        "profiling_method": (
+            "length-weighted posterior; assigned_reads and unclassified_reads from node_reads"
+            if node_reads is not None
+            else "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle"
+        ),
         "abundance_weight": "node_length",
         "coverage": "unused; relative abundance is the share of contig bases",
         "truth_abundance_source": (truth_abundance_meta or {}).get("truth_abundance_source", spec["abundance"]),
@@ -735,7 +764,7 @@ def _write_hypothesis(
         "graph_note": spec["graph_note"],
         "tocumg": tocumg,
         "metrics": metrics,
-        "unclassified_reads": 0,
+        "unclassified_reads": summary["unclassified_reads"],
     }
     (folder / "metrics.yaml").write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
     (folder / "summary.tsv").write_text(
