@@ -8,6 +8,8 @@ not in the bundle, so edge ids here are new and are not joined to
 
 from __future__ import annotations
 
+import hashlib
+
 from pathlib import Path
 
 import yaml
@@ -142,6 +144,52 @@ def cache_is_fresh(path: Path, signature: str) -> bool:
 def write_cache_signature(path: Path, signature: str) -> None:
     """Record the inputs that produced ``path``."""
     Path(str(path) + ".meta").write_text(signature, encoding="utf-8")
+
+
+def _file_sha256(path: Path) -> str:
+    """Return the hex SHA-256 digest of ``path``."""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def kraken_cache_signature(kraken: Path, fasta: Path) -> str:
+    """Cache key for ``kraken_counts.tsv``, keyed on both Kraken and FASTA contents."""
+    return cache_signature(
+        {
+            "tool": "kraken_count",
+            "source_mtime_ns": tool_source("kraken_count").stat().st_mtime_ns,
+            "input_size": kraken.stat().st_size,
+            "input_mtime_ns": kraken.stat().st_mtime_ns,
+            "input_sha256": _file_sha256(kraken),
+            "fasta_size": fasta.stat().st_size,
+            "fasta_sha256": _file_sha256(fasta),
+        }
+    )
+
+
+def graph_cache_signature(
+    fasta: Path,
+    *,
+    top_k: int,
+    min_sim: float,
+    max_nodes: int,
+) -> str:
+    """Cache key for ``knn_edges.tsv``, keyed on FASTA content and graph parameters."""
+    return cache_signature(
+        {
+            "tool": "kmer_knn",
+            "source_mtime_ns": tool_source("kmer_knn").stat().st_mtime_ns,
+            "fasta_size": fasta.stat().st_size,
+            "fasta_mtime_ns": fasta.stat().st_mtime_ns,
+            "fasta_sha256": _file_sha256(fasta),
+            "top_k": int(top_k),
+            "min_sim": float(min_sim),
+            "max_nodes": int(max_nodes),
+        }
+    )
 
 
 def _group_counts(rows: list[dict[str, str]]) -> dict[str, dict[int, float]]:
@@ -341,27 +389,15 @@ def run_dataset(
     counts_path = work / "kraken_counts.tsv"
     calls_path = work / "kraken_calls.tsv"
     edges_path = work / "knn_edges.tsv"
-    kraken_signature = cache_signature(
-        {
-            "tool": "kraken_count",
-            "source_mtime_ns": tool_source("kraken_count").stat().st_mtime_ns,
-            "input_size": kraken.stat().st_size,
-            "input_mtime_ns": kraken.stat().st_mtime_ns,
-        }
-    )
+    kraken_signature = kraken_cache_signature(kraken, fasta)
     if not (cache_is_fresh(counts_path, kraken_signature) and calls_path.is_file()):
         kraken_counts(kraken, counts_path, calls_path)
         write_cache_signature(counts_path, kraken_signature)
-    graph_signature = cache_signature(
-        {
-            "tool": "kmer_knn",
-            "source_mtime_ns": tool_source("kmer_knn").stat().st_mtime_ns,
-            "fasta_size": fasta.stat().st_size,
-            "fasta_mtime_ns": fasta.stat().st_mtime_ns,
-            "top_k": int(spec["top_k"]),
-            "min_sim": float(spec["min_sim"]),
-            "max_nodes": int(max_nodes),
-        }
+    graph_signature = graph_cache_signature(
+        fasta,
+        top_k=int(spec["top_k"]),
+        min_sim=float(spec["min_sim"]),
+        max_nodes=int(max_nodes),
     )
     lengths_path = Path(str(edges_path) + ".lengths.tsv")
     if not (cache_is_fresh(edges_path, graph_signature) and lengths_path.is_file()):
