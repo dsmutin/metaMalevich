@@ -34,7 +34,7 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 
 - [x] Bayesian update on the edge colours: `bayesian_edge`
 - [x] Machine learning in the library: logistic label drop only (`label_drop.logistic_label_drop`)
-- [ ] GCN, GraphSAGE, and GAT. The pipeline page records them as not started.
+- [ ] GCN, GraphSAGE, and GAT. Draft plan in `docs/gnn-plan.md` (#211, pending acceptance); implementation not started.
 - [ ] Path-aware resolver, local subgraphs, and read-to-graph reassignment
 
 ## Checks that are not met yet
