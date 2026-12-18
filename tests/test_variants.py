@@ -89,3 +89,72 @@ def test_hypotheses_match_committed_samovar10_benchmarks() -> None:
     }
     assert set(HYPOTHESES) == scored
     assert "composition_genus" not in HYPOTHESES
+
+
+@pytest.mark.parametrize("method", ["hard", "probability_sum", "gated_neighbour", "bayesian_edge"])
+def test_resolve_dispatch_returns_normalized_distributions(method: str) -> None:
+    """resolve.resolve handles the four core resolvers and satisfies invariant I4."""
+    from metamalevich.resolve import resolve
+
+    out = resolve(EVIDENCE, EDGES, method)
+    assert set(out) == {"a", "b", "c"}
+    for dist in out.values():
+        assert dist
+        assert all(isinstance(k, int) and v >= 0.0 for k, v in dist.items())
+        assert sum(dist.values()) == pytest.approx(1.0)
+
+
+def test_resolve_rejects_unknown_method() -> None:
+    """resolve.resolve raises ValueError for names outside its four core methods."""
+    from metamalevich.resolve import resolve
+
+    with pytest.raises(ValueError, match="unknown resolver"):
+        resolve(EVIDENCE, EDGES, "not_a_resolver")
+
+
+@pytest.mark.parametrize("hypothesis", HYPOTHESES)
+def test_every_hypothesis_satisfies_invariant_i4(hypothesis: str) -> None:
+    """Every name in bench.HYPOTHESES resolves to normalized per-node distributions (I4)."""
+    from metamalevich.aggregate import aggregate
+    from metamalevich.resolve import resolve
+
+    taxonomy = Taxonomy(
+        [
+            Taxon(1, None, "G", "Genus", "test", "v"),
+            Taxon(2, 1, "S", "Species A", "test", "v"),
+            Taxon(3, 1, "S", "Species B", "test", "v"),
+        ],
+        source="test",
+        version="v",
+    )
+    evidence = {
+        "a": {2: 1.0},
+        "b": {2: 0.6, 3: 0.4},
+        "c": {3: 1.0},
+    }
+    if hypothesis == "initial_colouring":
+        out = resolve(evidence, EDGES, "hard")
+    elif hypothesis in {"probability_sum", "gated_neighbour", "bayesian_edge"}:
+        out = resolve(evidence, EDGES, hypothesis)
+    elif hypothesis == "lca":
+        out = {node: aggregate(dist, "lca", taxonomy=taxonomy) for node, dist in evidence.items()}
+    else:
+        gv = graph_variants(evidence, EDGES)
+        if hypothesis in gv:
+            out = gv[hypothesis]
+        else:
+            dv = decision_variants(
+                evidence,
+                EDGES,
+                taxonomy,
+                {"a": 2, "b": 2, "c": 3},
+                {"a": 10, "b": 10, "c": 10},
+            )
+            assert hypothesis in dv, f"unhandled hypothesis: {hypothesis}"
+            out = dv[hypothesis]
+
+    assert set(out) == {"a", "b", "c"}
+    for dist in out.values():
+        assert isinstance(dist, dict) and dist
+        assert all(isinstance(k, int) and v >= 0.0 for k, v in dist.items())
+        assert sum(dist.values()) == pytest.approx(1.0)
