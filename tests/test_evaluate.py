@@ -193,3 +193,13 @@ def test_read_manifest_abundance_rejects_empty_and_mixed_length_rows() -> None:
             ],
             taxonomy,
         )
+
+
+def test_read_manifest_abundance_rejects_nan_and_inf_read_length() -> None:
+    """Non-finite read_length values (nan/inf) raise ValueError."""
+    from metamalevich.bench import read_manifest_abundance
+
+    taxonomy = _species_taxonomy()
+    for bad in ("nan", "inf", "-inf"):
+        with pytest.raises(ValueError, match="finite"):
+            read_manifest_abundance([{"taxon_id": "562", "read_length": bad}], taxonomy)

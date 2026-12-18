@@ -143,3 +143,46 @@ def test_profile_nodes_computes_assigned_and_unclassified_reads_on_toy_graph() -
 
     with pytest.raises(ValueError, match="negative"):
         profile_nodes(distributions, lengths, taxonomy, node_reads={"n1": -1.0})
+
+
+def test_profile_nodes_clamps_unclassified_reads_when_probs_exceed_one() -> None:
+    """Unnormalized posteriors summing above 1 never yield negative unclassified_reads."""
+    from metamalevich.taxonomy import Taxon, Taxonomy
+    taxonomy = Taxonomy([Taxon(1, None, 'R', 'root', 't', '1'), Taxon(562, 1, 'S', 'Escherichia coli', 't', '1'), Taxon(1280, 1, 'S', 'Staphylococcus aureus', 't', '1')], source='t', version='1')
+    _rows, summary = profile_nodes(
+        {"n1": {562: 0.8, 1280: 0.5}},
+        {"n1": 100},
+        taxonomy,
+        node_reads={"n1": 20},
+        unmapped_reads=3,
+    )
+    assert summary["unclassified_reads"] == pytest.approx(3.0)
+    assert summary["unclassified_bases"] == pytest.approx(0.0)
+
+
+def test_write_hypothesis_records_unclassified_reads_in_metrics_yaml(tmp_path: Path) -> None:
+    """bench._write_hypothesis forwards node_reads/unmapped_reads into metrics.yaml."""
+    import yaml
+    from metamalevich.bench import _write_hypothesis
+
+    from metamalevich.taxonomy import Taxon, Taxonomy
+    taxonomy = Taxonomy([Taxon(1, None, 'R', 'root', 't', '1'), Taxon(562, 1, 'S', 'Escherichia coli', 't', '1'), Taxon(1280, 1, 'S', 'Staphylococcus aureus', 't', '1')], source='t', version='1')
+    _write_hypothesis(
+        dataset="toy",
+        spec={"report": "toy.report", "abundance": "toy.csv", "graph_note": "toy"},
+        hypothesis="probability_sum",
+        distributions={"n1": {562: 0.75}, "n2": {}},
+        lengths={"n1": 100, "n2": 50},
+        node_truth={"n1": 562, "n2": 562},
+        truth_abundance={562: 1.0},
+        edges=[],
+        taxonomy=taxonomy,
+        tocumg={"n_nodes": 2, "n_edges": 0},
+        benchmark=tmp_path,
+        report_path=tmp_path / "toy.report",
+        node_reads={"n1": 40, "n2": 10},
+        unmapped_reads=5,
+    )
+    manifest = yaml.safe_load((tmp_path / "probability_sum" / "toy" / "metrics.yaml").read_text(encoding="utf-8"))
+    assert manifest["unclassified_reads"] == pytest.approx(25.0)
+    assert "from node_reads" in manifest["profiling_method"]

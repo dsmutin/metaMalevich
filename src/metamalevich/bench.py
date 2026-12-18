@@ -8,6 +8,8 @@ not in the bundle, so edge ids here are new and are not joined to
 
 from __future__ import annotations
 
+import math
+
 import hashlib
 
 from pathlib import Path
@@ -239,8 +241,8 @@ def read_manifest_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> d
         has_len = raw_len not in (None, "")
         has_len_flags.add(has_len)
         weight = float(raw_len) if has_len else 1.0
-        if weight < 0:
-            raise ValueError(f"simulation manifest read weight must be non-negative, got {weight}")
+        if not math.isfinite(weight) or weight < 0:
+            raise ValueError(f"simulation manifest read weight must be finite and non-negative, got {weight}")
         weights[taxon_id] = weights.get(taxon_id, 0.0) + weight
     if len(has_len_flags) > 1:
         raise ValueError("simulation manifest mixes rows with and without read_length/length")
@@ -749,7 +751,11 @@ def _write_hypothesis(
             **resolver_parameters(hypothesis),
             **HYPOTHESIS_PARAMETERS.get(hypothesis, {}),
         },
-        "profiling_method": "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle",
+        "profiling_method": (
+            "length-weighted posterior; assigned_reads and unclassified_reads from node_reads"
+            if node_reads is not None
+            else "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle"
+        ),
         "abundance_weight": "node_length",
         "coverage": "unused; relative abundance is the share of contig bases",
         "truth_abundance_source": (truth_abundance_meta or {}).get("truth_abundance_source", spec["abundance"]),

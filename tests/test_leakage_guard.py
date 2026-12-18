@@ -51,3 +51,19 @@ def test_leakage_guard_rejects_simulated_truth_value_in_label_field() -> None:
             node_attributes={"c1": {"length": 500, "taxon_id": 10}},
             forbidden_values={"c1": 10},
         )
+
+
+def test_rejects_camel_case_y_true_nested_and_str_int_forbidden_values() -> None:
+    """CamelCase names, y_true/label_true, nested dicts, and str/int truth values are rejected."""
+    for name in ("truthTaxonId", "goldLabel", "y_true", "label_true"):
+        with pytest.raises(TruthLeakageError):
+            require_no_truth_leakage(feature_names=["gc", name])
+
+    with pytest.raises(TruthLeakageError, match="nested"):
+        require_no_truth_leakage(node_attributes={"n1": {"nested": {"goldTaxon": 562}}})
+
+    with pytest.raises(TruthLeakageError, match="simulated_truth"):
+        require_no_truth_leakage(
+            node_attributes={"n1": {"taxon_id": "562"}},
+            forbidden_values={"n1": 562},
+        )

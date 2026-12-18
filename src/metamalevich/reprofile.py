@@ -91,9 +91,10 @@ def profile_nodes(
                 shared[taxon_id] = shared.get(taxon_id, 0.0) + portion
             else:
                 ambiguous[taxon_id] = ambiguous.get(taxon_id, 0.0) + portion
-        unclassified_bases += (1.0 - assigned) * length
+        remainder = max(0.0, 1.0 - assigned)
+        unclassified_bases += remainder * length
         if node_reads is not None:
-            unclassified_reads += (1.0 - assigned) * n_reads
+            unclassified_reads += remainder * n_reads
     denominator = float(total_length) if total_length else 1.0
     rows = []
     z_95 = 1.959963984540054
