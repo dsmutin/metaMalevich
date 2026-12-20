@@ -792,23 +792,82 @@ def test_rank_metrics_roll_up_to_genus_and_species() -> None:
         "recall": pytest.approx(1 / 3),
         "f1": pytest.approx(4 / 9),
     }
-    # Lineage: the call is gold, an ancestor of gold, or a descendant of gold.
-    # K-12 under E. coli gold is a descendant; E. coli on K-12 gold is an ancestor.
-    assert metrics["lineage"] == {"hits": 4, "n": 6, "value": pytest.approx(4 / 6)}
+    # Lineage: gold, a descendant, or an ancestor not above genus.
+    # The family call is an ancestor of gold and stays out of lineage.
+    assert metrics["lineage"] == {"hits": 3, "n": 6, "value": pytest.approx(0.5)}
     assert metrics["lineage_descendant"] == {"hits": 1, "n": 6, "value": pytest.approx(1 / 6)}
     assert metrics["lineage_above_genus"] == {"hits": 1, "n": 6, "value": pytest.approx(1 / 6)}
     assert metrics["unresolved"] == {"hits": 2, "n": 6, "value": pytest.approx(2 / 6)}
 
 
-def test_a_call_above_genus_off_the_gold_lineage_is_unresolved_and_no_lineage_hit() -> None:
+def test_a_known_call_off_the_gold_lineage_is_not_a_lineage_hit() -> None:
     from metamalevich.evaluate import rank_metrics
 
     taxonomy = _rank_taxonomy()
-    metrics = rank_metrics({"u": 1236, "v": 999999}, {"u": {622}, "v": {562}}, taxonomy)
-    # 1236 is an ancestor of Shigella, so it is on the lineage; 999999 is not in the TAXDUMP.
-    assert metrics["unresolved"]["hits"] == 2
-    assert metrics["lineage"]["hits"] == 1
+    # 561 is Escherichia, which is not on the Shigella gold lineage.
+    # 999999 is not in the TAXDUMP.
+    metrics = rank_metrics({"u": 561, "v": 999999}, {"u": {622}, "v": {562}}, taxonomy)
+    assert metrics["unresolved"]["hits"] == 1
+    assert metrics["lineage"]["hits"] == 0
+    assert metrics["lineage_above_genus"]["hits"] == 0
     assert metrics["genus"]["hits"] == 0
+
+
+def test_a_family_call_off_the_gold_lineage_is_not_above_genus_for_that_gold() -> None:
+    """A family that is not an ancestor of gold is unresolved and is not a diagnostic hit."""
+    from metamalevich.evaluate import rank_metrics
+    from metamalevich.taxonomy import Taxon, Taxonomy
+
+    rows = [
+        (1, None, "R"),
+        (10, 1, "F"),
+        (11, 10, "G"),
+        (12, 11, "S"),
+        (20, 1, "F"),
+        (21, 20, "G"),
+        (22, 21, "S"),
+    ]
+    taxonomy = Taxonomy(
+        [Taxon(taxon, parent, rank, str(taxon), "test", "t") for taxon, parent, rank in rows],
+        source="test",
+        version="t",
+    )
+    metrics = rank_metrics({"u": 10}, {"u": {22}}, taxonomy)
+    assert metrics["lineage"]["hits"] == 0
+    assert metrics["lineage_above_genus"]["hits"] == 0
+    assert metrics["unresolved"]["hits"] == 1
+
+
+def test_a_species_without_a_genus_is_a_lineage_hit_on_its_strain() -> None:
+    """A species call is not above genus just because that branch has no genus rank."""
+    from metamalevich.evaluate import rank_metrics
+    from metamalevich.taxonomy import Taxon, Taxonomy
+
+    rows = [
+        (1, None, "R"),
+        (543, 1, "F"),
+        (900, 543, "S"),
+        (901, 900, "S1"),
+    ]
+    taxonomy = Taxonomy(
+        [Taxon(taxon, parent, rank, str(taxon), "test", "t") for taxon, parent, rank in rows],
+        source="test",
+        version="t",
+    )
+    metrics = rank_metrics({"u": 900}, {"u": {901}}, taxonomy)
+    assert metrics["lineage"]["hits"] == 1
+    assert metrics["lineage_above_genus"]["hits"] == 0
+
+
+def test_a_descendant_hit_is_not_also_counted_above_genus() -> None:
+    """A family call can descend from one gold label and sit above another.
+    The lineage hit is kept, and the above-genus diagnostic stays off."""
+    from metamalevich.evaluate import rank_metrics
+
+    metrics = rank_metrics({"u": 543}, {"u": {2, 562}}, _rank_taxonomy())
+    assert metrics["lineage"]["hits"] == 1
+    assert metrics["lineage_descendant"]["hits"] == 1
+    assert metrics["lineage_above_genus"]["hits"] == 0
 
 
 def test_solve_builds_the_default_colouring_set_and_records_identities(
@@ -870,9 +929,19 @@ def test_a_descendant_call_is_a_lineage_hit_counted_as_descendant() -> None:
     assert metrics["lineage_descendant"] == {"hits": 1, "n": 3, "value": pytest.approx(1 / 3)}
 
 
-def test_root_and_class_calls_are_lineage_hits_above_genus() -> None:
-    """A call on the root or on a class above gold stays on the lineage but is
-    counted in lineage_above_genus and as unresolved, never as a genus hit."""
+def test_a_gold_call_above_genus_is_still_a_lineage_hit() -> None:
+    """Calling the gold taxon itself is a lineage hit even when that taxon has no genus."""
+    from metamalevich.evaluate import rank_metrics
+
+    metrics = rank_metrics({"u": 543}, {"u": {543}}, _rank_taxonomy())
+    assert metrics["lineage"]["hits"] == 1
+    assert metrics["lineage_above_genus"]["hits"] == 0
+    assert metrics["unresolved"]["hits"] == 1
+
+
+def test_root_and_class_calls_are_not_lineage_hits() -> None:
+    """A call on the root or on a class above gold is counted in
+    lineage_above_genus and as unresolved. It is not a lineage hit."""
     from metamalevich.evaluate import rank_metrics
 
     taxonomy = _rank_taxonomy()
@@ -881,7 +950,7 @@ def test_root_and_class_calls_are_lineage_hits_above_genus() -> None:
         {"root": {562}, "class": {562}, "genus": {562}},
         taxonomy,
     )
-    assert metrics["lineage"]["hits"] == 3
+    assert metrics["lineage"]["hits"] == 1
     assert metrics["lineage_above_genus"] == {"hits": 2, "n": 3, "value": pytest.approx(2 / 3)}
     assert metrics["unresolved"]["hits"] == 2
     assert metrics["genus"]["hits"] == 1
