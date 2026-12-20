@@ -94,6 +94,18 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="solve: NCBI TAXDUMP directory (nodes.dmp, names.dmp). Default: $TAXDUMP",
     )
+    parser.add_argument(
+        "--community-work",
+        type=Path,
+        default=None,
+        help="solve: existing community work directory with megahit/assembly.fastg, sim genomes, and Kraken2 contig output",
+    )
+    parser.add_argument(
+        "--accessions",
+        type=Path,
+        default=None,
+        help="solve: accession pin for --community-work. Default: accessions.tsv beside that work directory",
+    )
     args = parser.parse_args(argv)
     if args.version:
         print(__version__)
@@ -145,6 +157,8 @@ def _solve(args: argparse.Namespace) -> int:
 
     from metamalevich.solve import solve_benches
 
+    if args.community_work is not None:
+        return _solve_community(args)
     if not args.benches:
         print("solve requires at least one --bench name", file=sys.stderr)
         return 2
@@ -164,6 +178,46 @@ def _solve(args: argparse.Namespace) -> int:
                 summary = solve_benches(args.benches, Path(tmp), args.colourings, **options)
         else:
             summary = solve_benches(args.benches, args.workdir, args.colourings, **options)
+    except (ValueError, FileNotFoundError, ContractError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    _emit(json.dumps(summary, indent=2), args.output)
+    return 0 if summary["ok"] else 1
+
+
+def _solve_community(args: argparse.Namespace) -> int:
+    """Colour an existing community work directory and print the solve summary."""
+    from metametro.errors import ContractError
+
+    from metamalevich.community_solve import solve_community_work
+
+    work = Path(args.community_work)
+    accessions = args.accessions if args.accessions is not None else work.parent / "accessions.tsv"
+    colourings = tuple(args.colourings) if args.colourings else None
+    try:
+        if args.workdir is None:
+            with tempfile.TemporaryDirectory(prefix="metamalevich-community-") as tmp:
+                summary = solve_community_work(
+                    work,
+                    Path(tmp) / "bench",
+                    accessions=accessions,
+                    colourings=colourings,
+                    resolver=args.resolver,
+                    rank=args.rank,
+                    kraken_output=args.kraken_output,
+                    kaiju_output=args.kaiju_output,
+                )
+        else:
+            summary = solve_community_work(
+                work,
+                Path(args.workdir),
+                accessions=accessions,
+                colourings=colourings,
+                resolver=args.resolver,
+                rank=args.rank,
+                kraken_output=args.kraken_output,
+                kaiju_output=args.kaiju_output,
+            )
     except (ValueError, FileNotFoundError, ContractError) as exc:
         print(exc, file=sys.stderr)
         return 1

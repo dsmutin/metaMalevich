@@ -13,6 +13,7 @@ src/metamalevich/
   baseline.py, toy.py        three-node toy pipeline (`status`, `ok`, `input_path`)
   bench.py                   samovar10 benchmark runner, caching, and hypothesis registry
   solve.py                   MetaMetro bench build + colouring + resolver + gold metrics
+  community_solve.py         colour an existing community FASTG with MetaMetro and score origin-genome gold
   bridge.py, tocumg.py       MetaMetro CFA / CDBG / ToCUMG integration
   native.py                  on-demand C++ compilation (`cpp/kraken_count.cpp`, `cpp/kmer_knn.cpp`)
   taxonomy.py, tables.py     NCBI TAXDUMP / Kraken report parsing and TSV helpers
