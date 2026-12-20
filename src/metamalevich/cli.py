@@ -79,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--resolver",
         default="genus_plurality",
-        choices=["genus_plurality", "gated_neighbour", "probability_sum", "hard"],
+        choices=["genus_plurality", "gated_neighbour", "probability_sum", "hard", "path_consensus"],
         help="solve: resolver run on the kraken2 taxa. Default: genus_plurality",
     )
     parser.add_argument(

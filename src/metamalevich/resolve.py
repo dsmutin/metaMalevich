@@ -21,6 +21,11 @@ RESOLVER_PARAMETERS = {
         "uncertain_mix": 0.7,
         "conflict_mix": 0.5,
     },
+    "path_consensus": {
+        "path_length": 2,
+        "confident": 0.8,
+        "graph": "local paths",
+    },
     "bayesian_edge": {
         "iterations": 3,
         "neighbour_weight": 1.0,
@@ -244,6 +249,47 @@ def bayesian_edge(
     return current
 
 
+def path_consensus(
+    distributions: dict[str, dict[int, float]],
+    edges: list[dict],
+    *,
+    confident: float = 0.8,
+) -> dict[str, dict[int, float]]:
+    """Relabel a node from length-2 paths in its local subgraph.
+
+    A path supports a taxon when both ends have that non-zero argmax. A node
+    whose own top probability is below ``confident`` takes the taxon supported
+    by the most paths. Ties break toward the smaller taxon id. Other nodes
+    keep their input distribution.
+    """
+    neighbours: dict[str, set[str]] = {node_id: set() for node_id in distributions}
+    for edge in edges:
+        source, target = str(edge["source"]), str(edge["target"])
+        if source in neighbours and target in neighbours and source != target:
+            neighbours[source].add(target)
+            neighbours[target].add(source)
+    resolved = {node_id: dict(weights) for node_id, weights in distributions.items()}
+    for node_id, weights in distributions.items():
+        _taxon, top = argmax_taxon(weights) if weights else (0, 0.0)
+        if top >= confident:
+            continue
+        votes: dict[int, int] = {}
+        ends = sorted(neighbours[node_id])
+        for index, left in enumerate(ends):
+            left_taxon, _left_p = argmax_taxon(distributions.get(left) or {})
+            if left_taxon == 0:
+                continue
+            for right in ends[index + 1 :]:
+                right_taxon, _right_p = argmax_taxon(distributions.get(right) or {})
+                if right_taxon == left_taxon:
+                    votes[left_taxon] = votes.get(left_taxon, 0) + 1
+        if not votes:
+            continue
+        chosen = sorted(votes, key=lambda taxon_id: (-votes[taxon_id], taxon_id))[0]
+        resolved[node_id] = {chosen: 1.0}
+    return resolved
+
+
 def resolve(
     distributions: dict[str, dict[int, float]],
     edges: list[dict],
@@ -257,6 +303,8 @@ def resolve(
         return {key: normalize(value) for key, value in distributions.items()}
     if method == "gated_neighbour":
         return gated_neighbour(distributions, edges)
+    if method == "path_consensus":
+        return path_consensus(distributions, edges)
     if method == "bayesian_edge":
         colours = edge_dist if edge_dist is not None else edge_distributions(edges, distributions)
         return bayesian_edge(distributions, edges, colours)

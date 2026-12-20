@@ -541,7 +541,10 @@ def _patch_gold(
         monkeypatch.setattr(registry, "canonical_gold", lambda _name: None)
 
 
-@pytest.mark.parametrize("resolver", ["genus_plurality", "gated_neighbour", "probability_sum", "hard"])
+@pytest.mark.parametrize(
+    "resolver",
+    ["genus_plurality", "gated_neighbour", "probability_sum", "hard", "path_consensus"],
+)
 def test_solve_runs_the_chosen_resolver(
     tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch, resolver: str
 ) -> None:
@@ -551,6 +554,9 @@ def test_solve_runs_the_chosen_resolver(
     )
     assert summary["resolver"] == resolver
     assert summary["benches"][0]["solved"] is True
+    profile = tmp_path / "work" / "solve" / "bubble_strain_2" / "profile.tsv"
+    resolvers = {line.split("\t")[4] for line in profile.read_text(encoding="utf-8").splitlines()[1:]}
+    assert resolvers == {resolver}
 
 
 def test_solve_rejects_an_unknown_resolver(tmp_path: Path, taxdump: Path, bubble_kraken: Path) -> None:
@@ -572,9 +578,12 @@ def test_solve_writes_assignments_and_a_length_weighted_profile(
     assert lines[0].split("\t") == ["unitig_id", "length", "taxon_id", "name", "rank", "probability", "distribution"]
     by_taxon = sorted(line.split("\t")[2] for line in lines[1:])
     assert by_taxon == ["0", "561", "562", "562"]
+    profile_lines = (out / "profile.tsv").read_text(encoding="utf-8").splitlines()
+    assert profile_lines[0].split("\t") == ["taxon_id", "name", "rank", "fraction", "resolver"]
+    assert {line.split("\t")[4] for line in profile_lines[1:]} == {"genus_plurality"}
     profile = {
         line.split("\t")[0]: float(line.split("\t")[3])
-        for line in (out / "profile.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        for line in profile_lines[1:]
     }
     assert profile == pytest.approx({"562": 14 / 28, "561": 6 / 28, "0": 8 / 28}, rel=1e-5)
     assert row["profile_fractions"] == pytest.approx({"562": 0.5, "561": 6 / 28, "0": 8 / 28})

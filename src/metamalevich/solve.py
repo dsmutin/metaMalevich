@@ -32,7 +32,7 @@ from metamalevich.tocumg import load_selected
 TAXONOMIC_COLOURING = "kraken2"
 TAXONOMIC_NAMESPACE = "kraken2"
 SOLVE_COLOURINGS = (TAXONOMIC_COLOURING, "composition_kmeans", "decaying")
-RESOLVERS = ("genus_plurality", "gated_neighbour", "probability_sum", "hard")
+RESOLVERS = ("genus_plurality", "gated_neighbour", "probability_sum", "hard", "path_consensus")
 RESOLVER = RESOLVERS[0]
 GOLD_NAMESPACE = "taxon"
 _PHAGE_PREFIX = "phage_species_5"
@@ -442,7 +442,7 @@ def _resolve_built(
     assignments_path = destination / "assignments.tsv"
     profile_path = destination / "profile.tsv"
     _write_assignments(assignments_path, resolved, lengths, taxonomy)
-    _write_profile(profile_path, profile, taxonomy)
+    _write_profile(profile_path, profile, taxonomy, resolver)
     metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy, lengths, rank)
     metrics_path = destination / "metrics.json"
     metrics_payload = {"resolver": resolver, "metrics": metrics, "metrics_reason": reason}
@@ -502,12 +502,13 @@ def _write_assignments(
             )
 
 
-def _write_profile(path: Path, profile: dict[int, float], taxonomy: Taxonomy) -> None:
+def _write_profile(path: Path, profile: dict[int, float], taxonomy: Taxonomy, resolver: str) -> None:
+    """Write the length-weighted profile. Each row records the resolver that produced it."""
     with path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.writer(handle, delimiter="\t", lineterminator="\n")
-        writer.writerow(["taxon_id", "name", "rank", "fraction"])
+        writer.writerow(["taxon_id", "name", "rank", "fraction", "resolver"])
         for taxon, fraction in profile.items():
-            writer.writerow([taxon, taxonomy.name(taxon), taxonomy.rank(taxon), f"{fraction:.6g}"])
+            writer.writerow([taxon, taxonomy.name(taxon), taxonomy.rank(taxon), f"{fraction:.6g}", resolver])
 
 
 def _metametro_version() -> str:
