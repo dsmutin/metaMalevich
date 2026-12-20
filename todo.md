@@ -41,5 +41,5 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 
 ## Checks that are not met yet
 
-- [x] Abundance scores read per-read taxon ids from `samovar10/reads/simulation_manifest.tsv` when present (`bench.load_truth_abundance`), fall back to `ground_truth/genome_to_taxonomy.csv` otherwise, and record `truth_abundance_source` and `truth_abundance_kind` in `metrics.yaml` (#229). Example node F1 uses minimap2.
+- [x] Abundance scores use the pre-generation origin of each read. The samovar10 `reads/simulation_manifest.tsv` lists one FASTQ per origin genome; `bench.load_truth_abundance` counts those bases and maps `genome_id` through `genome_to_taxonomy.csv`. A manifest with a `taxon_id` column is still read as one row per read. Without a manifest, abundance falls back to `genome_to_taxonomy.csv`. The source and kind are recorded in `metrics.yaml`. Example node F1 still uses minimap2.
 - [x] Automated guard against truth/simulated taxon id leakage into trainable model features or graph edges (`leakage_guard.require_no_truth_leakage`, `tests/test_leakage_guard.py`, #267). No GCN is built yet; `examples/low75/ds/colour_features.py` remains an exploratory DS script.

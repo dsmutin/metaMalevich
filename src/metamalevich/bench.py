@@ -254,6 +254,66 @@ def read_manifest_abundance(rows: list[dict[str, str]], taxonomy: Taxonomy) -> d
     return {taxon_id: value / total for taxon_id, value in weights.items()}
 
 
+def _genome_taxon_map(rows: list[dict[str, str]]) -> dict[str, int]:
+    """Map simulation genome ids to taxon ids from ``genome_to_taxonomy.csv``."""
+    mapping: dict[str, int] = {}
+    for row in rows:
+        genome_id = str(row.get("genome_id") or "").strip()
+        raw_taxon = str(row.get("taxon_id") or "").strip()
+        if not genome_id or not raw_taxon:
+            raise ValueError("genome_to_taxonomy.csv needs genome_id and taxon_id")
+        mapping[genome_id] = int(raw_taxon)
+    if not mapping:
+        raise ValueError("genome_to_taxonomy.csv contains no genome rows")
+    return mapping
+
+
+def abundance_from_genome_reads(
+    manifest_path: Path,
+    rows: list[dict[str, str]],
+    genome_to_taxon: dict[str, int],
+    taxonomy: Taxonomy,
+) -> dict[int, float]:
+    """Relative species abundance from the simulated reads of each origin genome.
+
+    ``simulation_manifest.tsv`` on samovar10 has one row per genome
+    (``genome_id``, ``read_file``), not one row per read. Each read in that
+    genome's FASTQ keeps the pre-generation taxon of the genome. Abundance is
+    the share of sequenced bases.
+    """
+    from metamalevich.read_map import read_fastq
+
+    if not rows:
+        raise ValueError("simulation manifest contains no genome rows")
+    weights: dict[int, float] = {}
+    reads_dir = manifest_path.parent
+    for row in rows:
+        genome_id = str(row.get("genome_id") or "").strip()
+        read_file = str(row.get("read_file") or "").strip()
+        if not genome_id or not read_file:
+            raise ValueError("simulation manifest genome row needs genome_id and read_file")
+        if str(row.get("exists") or "True").strip().lower() in {"0", "false", "no"}:
+            raise ValueError(f"simulation manifest marks {read_file} as missing")
+        if genome_id not in genome_to_taxon:
+            raise ValueError(f"genome {genome_id} has no taxon id in genome_to_taxonomy.csv")
+        path = reads_dir / read_file
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"simulated reads are missing or empty: {path}")
+        bases = 0
+        n_reads = 0
+        for _read_id, sequence in read_fastq(path):
+            n_reads += 1
+            bases += len(sequence)
+        if n_reads == 0 or bases <= 0:
+            raise ValueError(f"{path}: FASTQ contains no reads")
+        taxon_id = _species_truth(taxonomy, genome_to_taxon[genome_id])
+        weights[taxon_id] = weights.get(taxon_id, 0.0) + bases
+    total = sum(weights.values())
+    if total <= 0:
+        raise ValueError("simulation manifest total read bases must be positive")
+    return {taxon_id: value / total for taxon_id, value in weights.items()}
+
+
 def load_truth_abundance(
     data_root: Path,
     spec: dict,
@@ -261,20 +321,39 @@ def load_truth_abundance(
 ) -> tuple[dict[int, float], dict[str, str]]:
     """Load the dataset truth abundance profile and record its source.
 
-    Prefers per-read taxon ids from ``reads_manifest`` when present, and falls
-    back to ``abundance`` (``genome_to_taxonomy.csv``) when the read manifest
-    is absent from the dataset bundle.
+    A per-read manifest with ``taxon_id`` is used when that column is present.
+    The samovar10 manifest lists one FASTQ per origin genome; those reads are
+    counted by base and mapped through ``genome_to_taxonomy.csv``. When the
+    manifest is absent, abundance falls back to ``genome_to_taxonomy.csv``.
     """
     manifest_rel = spec.get("reads_manifest")
     if manifest_rel:
         manifest_path = data_root / manifest_rel
         if manifest_path.exists():
-            return (
-                read_manifest_abundance(read_tsv(manifest_path), taxonomy),
-                {
-                    "truth_abundance_source": str(manifest_rel),
-                    "truth_abundance_kind": "per_read_taxon_id",
-                },
+            rows = read_tsv(manifest_path)
+            if not rows:
+                raise ValueError(f"{manifest_path}: simulation manifest contains no rows")
+            if any(str(row.get("taxon_id") or row.get("taxid") or row.get("species_taxid") or "").strip() for row in rows):
+                return (
+                    read_manifest_abundance(rows, taxonomy),
+                    {
+                        "truth_abundance_source": str(manifest_rel),
+                        "truth_abundance_kind": "per_read_taxon_id",
+                    },
+                )
+            if "genome_id" in rows[0] and "read_file" in rows[0]:
+                genome_rows = read_csv(data_root / spec["abundance"])
+                return (
+                    abundance_from_genome_reads(
+                        manifest_path, rows, _genome_taxon_map(genome_rows), taxonomy
+                    ),
+                    {
+                        "truth_abundance_source": str(manifest_rel),
+                        "truth_abundance_kind": "per_genome_fastq_bases",
+                    },
+                )
+            raise ValueError(
+                f"{manifest_path}: simulation manifest needs taxon_id, or genome_id and read_file"
             )
     abundance_rel = spec["abundance"]
     return (

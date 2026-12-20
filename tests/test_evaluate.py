@@ -178,6 +178,42 @@ def test_load_truth_abundance_prefers_reads_manifest_and_records_source(tmp_path
     assert manifest["truth_abundance_kind"] == "per_read_taxon_id"
 
 
+def test_load_truth_abundance_counts_samovar10_genome_fastq_bases(tmp_path: Path) -> None:
+    """A genome-level simulation manifest scores origin-genome reads, not a missing taxon_id column."""
+    from metamalevich.bench import load_truth_abundance
+
+    taxonomy = _species_taxonomy()
+    spec = {
+        "abundance": "samovar10/ground_truth/genome_to_taxonomy.csv",
+        "reads_manifest": "samovar10/reads/simulation_manifest.tsv",
+    }
+    gt_dir = tmp_path / "samovar10" / "ground_truth"
+    reads_dir = tmp_path / "samovar10" / "reads"
+    gt_dir.mkdir(parents=True)
+    reads_dir.mkdir(parents=True)
+    (gt_dir / "genome_to_taxonomy.csv").write_text(
+        "genome_id,taxon_id,taxon_name,genome_abundance\n11,10,,0.2\n22,20,,0.8\n",
+        encoding="utf-8",
+    )
+    (reads_dir / "simulation_manifest.tsv").write_text(
+        "genome_id\ttarget_bases\tquantity_x\tread_file\texists\n"
+        "11\t6\t1\tg11.fastq\tTrue\n"
+        "22\t3\t1\tg22.fastq\tTrue\n",
+        encoding="utf-8",
+    )
+    (reads_dir / "g11.fastq").write_text("@r1\nACGTAC\n+\nIIIIII\n", encoding="utf-8")
+    (reads_dir / "g22.fastq").write_text("@r2\nACG\n+\nIII\n", encoding="utf-8")
+    abundance, meta = load_truth_abundance(tmp_path, spec, taxonomy)
+    assert abundance == {10: pytest.approx(6 / 9), 20: pytest.approx(3 / 9)}
+    assert meta == {
+        "truth_abundance_source": "samovar10/reads/simulation_manifest.tsv",
+        "truth_abundance_kind": "per_genome_fastq_bases",
+    }
+    (reads_dir / "g22.fastq").unlink()
+    with pytest.raises(ValueError, match="missing or empty"):
+        load_truth_abundance(tmp_path, spec, taxonomy)
+
+
 def test_read_manifest_abundance_rejects_empty_and_mixed_length_rows() -> None:
     """Empty manifests and partially populated read_length columns raise ValueError."""
     from metamalevich.bench import read_manifest_abundance

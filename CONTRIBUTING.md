@@ -54,7 +54,7 @@ After **any new feature**, run the **mandatory** suite (and toy if the CLI chang
 
 ## Benchmark truth
 
-Abundance and read-level scores use the taxon id assigned to each read before the metagenome was generated. That record is the simulation design (an abundance table, or `samovar10/reads/simulation_manifest.tsv`). A mock taxon, a Kraken2 or Kaiju call, or a taxon inferred after assembly (minimap2, blobtools) is not the truth. If that pre-generation label is missing, stop.
+Abundance and read-level scores use the taxon id assigned to each read before the metagenome was generated. That record is the simulation design: an abundance table, a per-read taxon column, or the samovar10 manifest that names one FASTQ per origin genome. A mock taxon, a Kraken2 or Kaiju call, or a taxon inferred after assembly (minimap2, blobtools) is not the truth. If that pre-generation label is missing, stop.
 
 The same id may be attached to a contig for a node score. The attachment does not invent a taxon.
 
