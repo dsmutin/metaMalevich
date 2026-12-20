@@ -9,6 +9,9 @@ from metamalevich.taxonomy import Taxonomy, rank_key
 
 PRIMARY_RANK = "G"
 SECOND_RANK = "S"
+# Solve scores calls and gold at this rank unless the caller sets another one.
+DEFAULT_SOLVE_RANK = "species"
+SOLVE_RANKS = {"genus": "G", "species": "S", "family": "F"}
 
 
 def _l1(left: dict[int, float], right: dict[int, float]) -> float:
@@ -204,21 +207,28 @@ def _above_genus(taxonomy: Taxonomy, taxon_id: int) -> bool:
     return taxonomy.ancestor_at_rank(taxon_id, PRIMARY_RANK) is None
 
 
-def rank_metrics(calls: dict[str, int], gold: dict[str, set[int]], taxonomy: Taxonomy) -> dict:
+def rank_metrics(
+    calls: dict[str, int],
+    gold: dict[str, set[int]],
+    taxonomy: Taxonomy,
+    primary_rank: str = DEFAULT_SOLVE_RANK,
+) -> dict:
     """Score argmax calls against gold taxa after rolling both up to a rank.
 
     ``calls`` maps a unitig to its argmax taxon (0 when unresolved); ``gold``
     maps each labelled unitig to its gold taxa. Every metric uses the labelled
     unitigs as its denominator. A unitig with several gold taxa is a hit when
-    any of them matches. Genus as the primary rank is still pending for #1173.
+    any of them matches. ``primary_rank`` is ``species`` by default, or
+    ``genus`` or ``family``. A call coarser than that rank does not match it.
     A lineage hit is gold, a descendant, or an ancestor not above genus.
 
-    - ``genus`` (primary): the call and the gold roll up to the same genus.
+    - ``genus``: the call and the gold roll up to the same genus.
       ``genus`` and ``species`` also carry ``resolved`` (calls at or below
       that rank), ``precision`` (hits / resolved), ``recall`` (hits / n,
       the same as ``value``), and ``f1``.
-    - ``species``: the call rolls up to a gold species. A genus call never
-      does; a strain or other node below species rolls up to its species.
+    - ``species`` (primary by default): the call rolls up to a gold species.
+      A genus call never does; a strain or other node below species rolls up
+      to its species.
     - ``lineage``: the call is a gold taxon, a descendant of gold, or an
       ancestor of gold that is not above genus. ``lineage_descendant`` counts
       the lineage hits that are descendants only (for example a strain call
@@ -231,25 +241,34 @@ def rank_metrics(calls: dict[str, int], gold: dict[str, set[int]], taxonomy: Tax
     - ``unresolved``: no call, a call outside the TAXDUMP, or a call with no
       genus at or above it (ranked above genus, or unranked without a genus).
     """
+    if primary_rank not in SOLVE_RANKS:
+        raise ValueError(f"unknown solve rank {primary_rank}; choose one of {', '.join(SOLVE_RANKS)}")
     n = len(gold)
     genus = species = lineage = descendant = above_genus = unresolved = 0
     genus_resolved = species_resolved = 0
+    family = family_resolved = 0
     for unitig_id, labels in gold.items():
         call = int(calls.get(unitig_id, 0) or 0)
         call_genus = taxonomy.ancestor_at_rank(call, PRIMARY_RANK)
         call_species = taxonomy.ancestor_at_rank(call, SECOND_RANK)
+        call_family = taxonomy.ancestor_at_rank(call, SOLVE_RANKS["family"])
         if call_genus is None:
             unresolved += 1
         else:
             genus_resolved += 1
         if call_species is not None:
             species_resolved += 1
+        if call_family is not None:
+            family_resolved += 1
         gold_genera = {taxonomy.ancestor_at_rank(label, PRIMARY_RANK) for label in labels} - {None}
         gold_species = {taxonomy.ancestor_at_rank(label, SECOND_RANK) for label in labels} - {None}
+        gold_families = {taxonomy.ancestor_at_rank(label, SOLVE_RANKS["family"]) for label in labels} - {None}
         if call_genus is not None and call_genus in gold_genera:
             genus += 1
         if call_species is not None and call_species in gold_species:
             species += 1
+        if call_family is not None and call_family in gold_families:
+            family += 1
         ancestor = call != 0 and any(call in taxonomy.ancestors(label) for label in labels)
         descendant_call = call != 0 and any(label in taxonomy.ancestors(call) for label in labels)
         above = _above_genus(taxonomy, call)
@@ -260,12 +279,14 @@ def rank_metrics(calls: dict[str, int], gold: dict[str, set[int]], taxonomy: Tax
             descendant += 1
         elif ancestor and above:
             above_genus += 1
-    return {
-        "primary_rank": "genus",
+    scored = {
+        "primary_rank": primary_rank,
         "genus": _rank_share(genus, genus_resolved, n),
         "species": _rank_share(species, species_resolved, n),
+        "family": _rank_share(family, family_resolved, n),
         "lineage": _share(lineage, n),
         "lineage_descendant": _share(descendant, n),
         "lineage_above_genus": _share(above_genus, n),
         "unresolved": _share(unresolved, n),
     }
+    return scored

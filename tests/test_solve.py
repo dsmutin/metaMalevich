@@ -619,7 +619,7 @@ def test_taxid_gold_is_scored(
     metrics = summary["benches"][0]["metrics"]
     assert metrics["n_labelled_unitigs"] == 4
     assert metrics["n_single_label_unitigs"] == 3
-    assert metrics["primary_rank"] == "genus"
+    assert metrics["primary_rank"] == "species"
     # S, A (E. coli on E. coli) and B (Escherichia on Escherichia) agree at genus;
     # T stays unclassified.
     assert metrics["genus"] == {
@@ -750,6 +750,53 @@ def _rank_taxonomy():
     return Taxonomy(records, source="test", version="t")
 
 
+def test_solve_rank_setting_changes_the_primary_rank(
+    tmp_path: Path, taxdump: Path, bubble_kraken: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The default primary rank is species. rank='genus' makes genus primary."""
+    _patch_gold(monkeypatch, {"S": "562", "A": "562", "B": "561", "T": "561,562"})
+    genus = solve_benches(
+        ["bubble_strain_2"],
+        tmp_path / "genus",
+        kraken_output=bubble_kraken,
+        taxdump=taxdump,
+        rank="genus",
+    )
+    assert genus["rank"] == "genus"
+    assert genus["benches"][0]["metrics"]["primary_rank"] == "genus"
+    with pytest.raises(ValueError, match="unknown solve rank"):
+        solve_benches(
+            ["bubble_strain_2"],
+            tmp_path / "bad",
+            kraken_output=bubble_kraken,
+            taxdump=taxdump,
+            rank="order",
+        )
+
+
+def test_family_rank_counts_a_genus_call_as_a_family_hit() -> None:
+    """A genus call rolls up to its family. The CLI rank choice includes family."""
+    from metamalevich.cli import main
+    from metamalevich.evaluate import rank_metrics
+
+    metrics = rank_metrics({"u": 561}, {"u": {562}}, _rank_taxonomy(), primary_rank="family")
+    assert metrics["primary_rank"] == "family"
+    assert metrics["family"]["hits"] == 1
+    assert metrics["species"]["hits"] == 0
+    with pytest.raises(SystemExit):
+        main(["solve", "--bench", "bubble_strain_2", "--rank", "order"])
+
+
+def test_a_genus_call_is_not_a_species_hit() -> None:
+    """Rolling to species does not treat a genus call as a species match."""
+    from metamalevich.evaluate import rank_metrics
+
+    metrics = rank_metrics({"u": 561}, {"u": {562}}, _rank_taxonomy())
+    assert metrics["primary_rank"] == "species"
+    assert metrics["genus"]["hits"] == 1
+    assert metrics["species"]["hits"] == 0
+
+
 def test_rank_metrics_roll_up_to_genus_and_species() -> None:
     from metamalevich.evaluate import rank_metrics
 
@@ -771,7 +818,7 @@ def test_rank_metrics_roll_up_to_genus_and_species() -> None:
         "no_call": 0,
     }
     metrics = rank_metrics(calls, gold, taxonomy)
-    assert metrics["primary_rank"] == "genus"
+    assert metrics["primary_rank"] == "species"
     # Genus: resolved are the strain, genus, species and wrong-genus calls (4);
     # species: resolved are the strain, species and Shigella dysenteriae calls (3).
     assert metrics["genus"] == {

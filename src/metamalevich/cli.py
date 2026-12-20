@@ -83,6 +83,12 @@ def main(argv: list[str] | None = None) -> int:
         help="solve: resolver run on the kraken2 taxa. Default: genus_plurality",
     )
     parser.add_argument(
+        "--rank",
+        default="species",
+        choices=["genus", "species", "family"],
+        help="solve: rank used as the primary gold score. Default: species",
+    )
+    parser.add_argument(
         "--taxdump",
         type=Path,
         default=None,
@@ -150,6 +156,7 @@ def _solve(args: argparse.Namespace) -> int:
         "kaiju_output": args.kaiju_output,
         "taxdump": args.taxdump,
         "resolver": args.resolver,
+        "rank": args.rank,
     }
     try:
         if args.workdir is None:

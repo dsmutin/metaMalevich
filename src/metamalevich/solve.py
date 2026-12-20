@@ -16,7 +16,14 @@ import os
 from pathlib import Path
 from typing import Sequence
 
-from metamalevich.evaluate import PRIMARY_RANK, abundance_scores, classification_scores, rank_metrics
+from metamalevich.evaluate import (
+    DEFAULT_SOLVE_RANK,
+    PRIMARY_RANK,
+    SOLVE_RANKS,
+    abundance_scores,
+    classification_scores,
+    rank_metrics,
+)
 from metamalevich.genus_plurality import genus_plurality
 from metamalevich.resolve import argmax_taxon, resolve
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
@@ -47,6 +54,7 @@ def solve_benches(
     kaiju_output: Path | None = None,
     taxdump: Path | None = None,
     resolver: str = RESOLVER,
+    rank: str = DEFAULT_SOLVE_RANK,
 ) -> dict:
     """Build each bench name and resolve the ones that have a ToCUMG.
 
@@ -106,6 +114,8 @@ def solve_benches(
 
     if resolver not in RESOLVERS:
         raise ValueError(f"unknown resolver {resolver}; choose one of {', '.join(RESOLVERS)}")
+    if rank not in SOLVE_RANKS:
+        raise ValueError(f"unknown solve rank {rank}; choose one of {', '.join(SOLVE_RANKS)}")
     requested = [str(name) for name in names]
     if not requested:
         raise ValueError("solve requires at least one bench name")
@@ -241,6 +251,7 @@ def solve_benches(
                     bench_taxonomy,
                     resolver,
                     root / "solve" / spec.name,
+                    rank,
                 )
             )
             if skipped:
@@ -295,6 +306,7 @@ def solve_benches(
         "status": status,
         "ok": ok,
         "resolver": resolver,
+        "rank": rank,
         "taxonomic_layer": TAXONOMIC_COLOURING,
         "colourings": list(layers),
         "benches": rows,
@@ -386,7 +398,12 @@ def _kraken_pin_index(bench: str) -> str | None:
 
 
 def _resolve_built(
-    outdir: Path, colourings: Sequence[str], taxonomy: Taxonomy, resolver: str, destination: Path
+    outdir: Path,
+    colourings: Sequence[str],
+    taxonomy: Taxonomy,
+    resolver: str,
+    destination: Path,
+    rank: str = DEFAULT_SOLVE_RANK,
 ) -> dict:
     """Run ``resolver`` on the kraken2 taxa of one built ToCUMG and write its outputs."""
     graph = load_selected(outdir, colourings)
@@ -426,7 +443,7 @@ def _resolve_built(
     profile_path = destination / "profile.tsv"
     _write_assignments(assignments_path, resolved, lengths, taxonomy)
     _write_profile(profile_path, profile, taxonomy)
-    metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy, lengths)
+    metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy, lengths, rank)
     metrics_path = destination / "metrics.json"
     metrics_payload = {"resolver": resolver, "metrics": metrics, "metrics_reason": reason}
     metrics_path.write_text(json.dumps(metrics_payload, indent=2) + "\n", encoding="utf-8")
@@ -602,14 +619,16 @@ def _gold_metrics(
     resolved: dict[str, dict[int, float]],
     taxonomy: Taxonomy,
     lengths: dict[str, int] | None = None,
+    rank: str = DEFAULT_SOLVE_RANK,
 ) -> tuple[dict | None, str | None]:
     """Score resolved argmax taxa against gold taxon ids, or say why not.
 
     Gold is MetaMetro ``ground_truth/taxon_nodes.tsv``. A unitig's gold is the
     union over its CFA members. Gold values must be NCBI taxon ids; bench
-    label names such as ``taxon_1`` are not mapped to taxa. The primary score
-    is at genus rank, then species, lineage, and unresolved calls
-    (``rank_metrics``); ``exact`` keeps the exact-taxid scores.
+    label names such as ``taxon_1`` are not mapped to taxa.     The primary score
+    is at ``rank`` (species by default). Genus, species, lineage, and
+    unresolved calls are also reported (``rank_metrics``); ``exact`` keeps
+    the exact-taxid scores.
     """
     from metametro.bench import load_bench_gold
     from metametro.errors import ContractError
@@ -674,7 +693,7 @@ def _gold_metrics(
         "gold_namespace": GOLD_NAMESPACE,
         "n_labelled_unitigs": len(by_unitig),
         "n_single_label_unitigs": len(single),
-        **rank_metrics(calls, by_unitig, taxonomy),
+        **rank_metrics(calls, by_unitig, taxonomy, primary_rank=rank),
         **profile_genus,
         "exact": {
             "accuracy_any": hits / len(by_unitig),
