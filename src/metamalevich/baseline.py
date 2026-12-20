@@ -6,7 +6,9 @@ from metamalevich.toy import run_toy
 
 
 def run_pipeline(input_path: str | None = None) -> dict:
-    """Run the toy community, or one dataset directory when ``input_path`` is set.
+    """Run the toy community, or datasets under ``input_path`` when it is set.
+
+    ``input_path`` is the parent of a dataset directory such as ``samovar10/``.
 
     The result always contains ``status``, ``ok``, and ``input_path``.
     """
