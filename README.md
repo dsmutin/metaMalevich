@@ -96,7 +96,7 @@ Run the CLI as `python -m metamalevich`. After `conda env create -f environment.
 | `--kaiju-db` | unset | Kaiju database passed to MetaMetro `build()` |
 | `--kaiju-output` | unset | Kaiju per-sequence output whose ids are CFA node ids |
 | `--resolver` | `genus_plurality` | `genus_plurality`, `gated_neighbour`, `probability_sum`, `hard`, or `path_consensus` |
-| `--rank` | `species` | Primary solve gold rank: `genus`, `species`, or `family` |
+| `--rank` | `species` | Primary solve gold rank: `genus`, `species`, `family`, or `deepest`. `deepest` scores each call at the deepest rank that call supports. |
 | `--taxdump` | `$TAXDUMP` | NCBI TAXDUMP directory with `nodes.dmp` and `names.dmp` |
 
 `python -m metamalevich solve --help` prints the same parser.

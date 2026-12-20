@@ -796,6 +796,20 @@ def test_family_rank_counts_a_genus_call_as_a_family_hit() -> None:
         main(["solve", "--bench", "bubble_strain_2", "--rank", "order"])
 
 
+def test_deepest_rank_scores_a_genus_call_at_genus() -> None:
+    """A genus-only call supports genus, so --rank deepest can count it as a genus hit."""
+    from metamalevich.evaluate import rank_metrics
+
+    metrics = rank_metrics({"u": 561}, {"u": {562}}, _rank_taxonomy(), primary_rank="deepest")
+    assert metrics["primary_rank"] == "deepest"
+    assert metrics["deepest"]["hits"] == 1
+    assert metrics["deepest"]["ranks"] == {"species": 0, "genus": 1, "family": 0, "unresolved": 0}
+    assert metrics["species"]["hits"] == 0
+    species = rank_metrics({"u": 561}, {"u": {562}}, _rank_taxonomy(), primary_rank="species")
+    assert species["primary_rank"] == "species"
+    assert species["species"]["hits"] == 0
+
+
 def test_a_genus_call_is_not_a_species_hit() -> None:
     """Rolling to species does not treat a genus call as a species match."""
     from metamalevich.evaluate import rank_metrics

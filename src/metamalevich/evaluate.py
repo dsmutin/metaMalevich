@@ -12,6 +12,7 @@ SECOND_RANK = "S"
 # Solve scores calls and gold at this rank unless the caller sets another one.
 DEFAULT_SOLVE_RANK = "species"
 SOLVE_RANKS = {"genus": "G", "species": "S", "family": "F"}
+SOLVE_RANK_CHOICES = (*SOLVE_RANKS, "deepest")
 
 
 def _l1(left: dict[int, float], right: dict[int, float]) -> float:
@@ -241,12 +242,14 @@ def rank_metrics(
     - ``unresolved``: no call, a call outside the TAXDUMP, or a call with no
       genus at or above it (ranked above genus, or unranked without a genus).
     """
-    if primary_rank not in SOLVE_RANKS:
-        raise ValueError(f"unknown solve rank {primary_rank}; choose one of {', '.join(SOLVE_RANKS)}")
+    if primary_rank not in SOLVE_RANK_CHOICES:
+        raise ValueError(f"unknown solve rank {primary_rank}; choose one of {', '.join(SOLVE_RANK_CHOICES)}")
     n = len(gold)
     genus = species = lineage = descendant = above_genus = unresolved = 0
     genus_resolved = species_resolved = 0
     family = family_resolved = 0
+    deepest = deepest_resolved = 0
+    deepest_ranks = {"species": 0, "genus": 0, "family": 0, "unresolved": 0}
     for unitig_id, labels in gold.items():
         call = int(calls.get(unitig_id, 0) or 0)
         call_genus = taxonomy.ancestor_at_rank(call, PRIMARY_RANK)
@@ -269,6 +272,26 @@ def rank_metrics(
             species += 1
         if call_family is not None and call_family in gold_families:
             family += 1
+        if call_species is not None:
+            call_deepest = "species"
+            deepest_ranks["species"] += 1
+        elif call_genus is not None:
+            call_deepest = "genus"
+            deepest_ranks["genus"] += 1
+        elif call_family is not None:
+            call_deepest = "family"
+            deepest_ranks["family"] += 1
+        else:
+            call_deepest = "unresolved"
+            deepest_ranks["unresolved"] += 1
+        if call_deepest != "unresolved":
+            deepest_resolved += 1
+            gold_at_deepest = {
+                taxonomy.ancestor_at_rank(label, SOLVE_RANKS[call_deepest]) for label in labels
+            } - {None}
+            call_at_deepest = taxonomy.ancestor_at_rank(call, SOLVE_RANKS[call_deepest])
+            if call_at_deepest is not None and call_at_deepest in gold_at_deepest:
+                deepest += 1
         ancestor = call != 0 and any(call in taxonomy.ancestors(label) for label in labels)
         descendant_call = call != 0 and any(label in taxonomy.ancestors(call) for label in labels)
         above = _above_genus(taxonomy, call)
@@ -284,6 +307,10 @@ def rank_metrics(
         "genus": _rank_share(genus, genus_resolved, n),
         "species": _rank_share(species, species_resolved, n),
         "family": _rank_share(family, family_resolved, n),
+        "deepest": {
+            **_rank_share(deepest, deepest_resolved, n),
+            "ranks": deepest_ranks,
+        },
         "lineage": _share(lineage, n),
         "lineage_descendant": _share(descendant, n),
         "lineage_above_genus": _share(above_genus, n),

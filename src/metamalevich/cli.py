@@ -85,8 +85,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--rank",
         default="species",
-        choices=["genus", "species", "family"],
-        help="solve: rank used as the primary gold score. Default: species",
+        choices=["genus", "species", "family", "deepest"],
+        help="solve: rank used as the primary gold score. Default: species. deepest scores each call at the deepest rank that call supports",
     )
     parser.add_argument(
         "--taxdump",

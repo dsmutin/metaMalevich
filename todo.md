@@ -37,7 +37,7 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 - [ ] GCN, GraphSAGE, and GAT. Plan in `docs/gnn-plan.md` is accepted (#211); implementation not started. The plan splits the work into T1 leakage-free features, T2 held-out baselines, T3 ParaGVAE adapter, and T4 evaluation.
 - [x] Path-aware resolver `path_consensus` reads length-2 paths in the local subgraph. Read-to-graph counts are separate: `assigned_reads` and `unclassified_reads` come from minimap2 alignments of the dataset FASTQ files onto the assembly (`read_map.map_reads_minimap2`).
 
-- [ ] Emit the deepest taxonomic rank the colouring supports, instead of always rolling the score to one configured rank.
+- [x] `--rank deepest` scores each solve call at the deepest rank that call supports. `--rank genus|species|family` stays available.
 
 ## Checks that are not met yet
 

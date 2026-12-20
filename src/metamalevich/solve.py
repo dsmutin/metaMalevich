@@ -19,7 +19,7 @@ from typing import Sequence
 from metamalevich.evaluate import (
     DEFAULT_SOLVE_RANK,
     PRIMARY_RANK,
-    SOLVE_RANKS,
+    SOLVE_RANK_CHOICES,
     abundance_scores,
     classification_scores,
     rank_metrics,
@@ -114,8 +114,8 @@ def solve_benches(
 
     if resolver not in RESOLVERS:
         raise ValueError(f"unknown resolver {resolver}; choose one of {', '.join(RESOLVERS)}")
-    if rank not in SOLVE_RANKS:
-        raise ValueError(f"unknown solve rank {rank}; choose one of {', '.join(SOLVE_RANKS)}")
+    if rank not in SOLVE_RANK_CHOICES:
+        raise ValueError(f"unknown solve rank {rank}; choose one of {', '.join(SOLVE_RANK_CHOICES)}")
     requested = [str(name) for name in names]
     if not requested:
         raise ValueError("solve requires at least one bench name")
