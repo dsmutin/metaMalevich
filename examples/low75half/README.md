@@ -2,7 +2,7 @@
 
 Same simulation, databases, assembly, and reprofiling as `examples/low75`, on every other genus in that accession table. Seventy-five is odd, so 38 genera are kept and 37 are dropped. Both species of a kept genus stay: one in the metagenome and one in the Kraken2 and Kaiju databases.
 
-FASTA files come from `python examples/low75/run_example.py --stage download`. This script does not download them again.
+FASTA files come from `python examples/low75/run_example.py --stage download`. This script does not download them again. Tools are the ones pinned in `environment-examples.yml`.
 
 ```bash
 python examples/low75half/run_example.py

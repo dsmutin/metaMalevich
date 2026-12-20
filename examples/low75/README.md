@@ -6,6 +6,8 @@ Accessions were taken from the NCBI RefSeq `assembly_summary.txt` files dated 20
 
 The read budget matches `examples/heldout_genera`: `random.Random(42).lognormvariate(0, 1.5)` and 100000 paired fragments across all simulated genomes.
 
+Install `environment.yml` and `environment-examples.yml` first. Samovar is `https://github.com/ctlab/samovar.git` at `d6bb8246f9e31c7890f4393aa92bc7e0aa53d593`.
+
 ```bash
 python examples/low75/run_example.py
 ```

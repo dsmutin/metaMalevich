@@ -8,6 +8,8 @@ Eukaryotic assemblies are the smallest complete or chromosome RefSeq records tha
 
 Accessions are pinned from NCBI RefSeq `assembly_summary.txt` files (bacteria, archaea, and viral downloaded 2026-09-24; fungi and protozoa the same day) and the local NCBI taxdump. `select_accessions.py` is the rule. The TSV is the pin.
 
+Install `environment.yml` and `environment-examples.yml` first. Samovar is `https://github.com/ctlab/samovar.git` at `d6bb8246f9e31c7890f4393aa92bc7e0aa53d593`.
+
 ```bash
 python examples/high100/run_example.py
 ```

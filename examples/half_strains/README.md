@@ -23,7 +23,7 @@ Escherichia and Pseudomonas contribute three pairs each. Shigella and Streptococ
 
 ## Run
 
-Use the same programs and versions as the full example. From the repository root, after `examples/heldout_genera/run_example.py --stage download`:
+Use the same programs and versions as the full example (`environment-examples.yml`, Samovar `d6bb8246f9e31c7890f4393aa92bc7e0aa53d593`). From the repository root, after `examples/heldout_genera/run_example.py --stage download`:
 
 ```bash
 python examples/half_strains/run_example.py

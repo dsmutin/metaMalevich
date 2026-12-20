@@ -10,7 +10,9 @@ The read allocation is `random.Random.lognormvariate(0, 1.5)` with seed 42, then
 
 ## Run
 
-Install this repository (`environment.yml`) and Samovar (`git@github.com:ctlab/samovar.git`). The run also needs these programs on `PATH`:
+Install the package environment (`environment.yml`) and the example tools (`environment-examples.yml`). Run the example with the package environment's Python and the example-tool `bin` directory on `PATH`. Activating only `metamalevich-examples` does not install `metamalevich` or MetaMetro.
+
+Samovar is not in either conda file. Check out `https://github.com/ctlab/samovar.git` at commit `d6bb8246f9e31c7890f4393aa92bc7e0aa53d593`, create its runtime with `conda env create -n samovar -f environment-samovar-ci.yml`, activate that environment, run `./install.sh` in the checkout, and put the checkout `bin` directory on `PATH`. Set `SAMOVAR_SRC` to the same checkout. The example tools are:
 
 | Program | Version used while preparing this example |
 |---------|-----------------------------------------------|
@@ -22,16 +24,14 @@ Install this repository (`environment.yml`) and Samovar (`git@github.com:ctlab/s
 | InSilicoSeq `iss` | 2.0.1 |
 | snakemake | 9.12.0 |
 
-MEGAHIT is not part of the base `environment.yml`. The build above was installed with:
+Create the tool environment with `conda env create -f environment-examples.yml`.
+
+From the repository root, with the package environment active and the example-tool `bin` directory plus the Samovar `bin` directory on `PATH`:
 
 ```bash
-conda install -n metamalevich -c conda-forge -c bioconda --freeze-installed -y megahit=1.2.9
-```
-
-From the repository root, with those programs on `PATH`:
-
-```bash
-python examples/heldout_genera/run_example.py
+conda activate metamalevich
+export PATH="/path/to/metamalevich-examples/bin:/path/to/samovar/bin:$PATH"
+"$CONDA_PREFIX/bin/python" examples/heldout_genera/run_example.py
 ```
 
 Stages resume. `--stage download` only fetches and validates assemblies. Samovar `generate` writes the InSilicoSeq pipeline; the MetaMetro generator then runs `<outdir>/work/iss/.generate/generate.sh`. Samovar `build --type kraken2 --no-example-omit` indexes the database half. Its snakemake preprocess is given `mutation_rate: 0`; the Kraken2 index is built from the unmodified FASTA directory. `samovar build --type kaiju` downloads the latest RefSeq proteome for each taxid, which is not the pinned assembly, so Kaiju is built with Samovar's `add_database_kaiju(..., fetch_missing=False)` on those FASTA files (6-frame translation only).

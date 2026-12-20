@@ -1,0 +1,19 @@
+# External tools used to rebuild the community examples.
+# Versions match examples/heldout_genera/README.md. Build strings are the
+# bioconda or conda-forge packages confirmed for those versions.
+# Samovar is not a conda package. Check out
+# https://github.com/ctlab/samovar.git at
+# d6bb8246f9e31c7890f4393aa92bc7e0aa53d593
+name: metamalevich-examples
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - megahit=1.2.9=haf24da9_8
+  - minimap2=2.31=h118bc1c_0
+  - kraken2=2.0.7_beta=pl526h2d50403_0
+  - kaiju=1.10.1=h5ca1c30_3
+  - insilicoseq=2.0.1=pyh7cba7a3_0
+  - snakemake=9.12.0=hdfd78af_0
+  - ncbi-datasets-cli=18.36.0=ha770c72_0
