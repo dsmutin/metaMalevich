@@ -32,6 +32,7 @@ from metamalevich.margin_mixture import margin_mixture
 from metamalevich.unanimous_rescue import unanimous_rescue
 from metamalevich.native import DEFAULT_MAX_NODES, kmer_graph, kraken_counts, tool_source
 from metamalevich.plots import write_abundance_chart, write_summary_charts
+from metamalevich.read_map import map_reads_minimap2
 from metamalevich.reprofile import profile_nodes
 from metamalevich.resolve import edge_distributions, hard_assignment, resolve, resolver_parameters
 from metamalevich.tables import read_csv, read_fasta, read_tsv, write_tsv
@@ -45,6 +46,7 @@ DATASETS = {
         "truth": "samovar10/ground_truth/ground_truth.csv",
         "abundance": "samovar10/ground_truth/genome_to_taxonomy.csv",
         "reads_manifest": "samovar10/reads/simulation_manifest.tsv",
+        "reads_dir": "samovar10/reads",
         "top_k": 8,
         "min_sim": 0.15,
         "graph_note": "samovar10/graph/graph_meta.txt records top_k=8 and min_sim=0.15",
@@ -540,6 +542,26 @@ def run_dataset(
         relative_to=Path.cwd(),
     )
     _store_colour_layer(work, taxonomy, spec)
+    reads_dir = data_root / spec["reads_dir"]
+    manifest_path = data_root / spec["reads_manifest"]
+    if not manifest_path.is_file() or manifest_path.stat().st_size == 0:
+        raise FileNotFoundError(f"{name}: missing or empty reads manifest: {manifest_path}")
+    listed = [row.get("read_file", "").strip() for row in read_tsv(manifest_path)]
+    if not listed or any(not item for item in listed):
+        raise ValueError(f"{name}: reads manifest has no read_file column values: {manifest_path}")
+    if len(listed) != len(set(listed)):
+        raise ValueError(f"{name}: reads manifest lists a FASTQ more than once: {manifest_path}")
+    read_files = []
+    missing_reads = []
+    for item in listed:
+        path = reads_dir / item
+        if not path.is_file() or path.stat().st_size == 0:
+            missing_reads.append(str(path))
+        else:
+            read_files.append(path)
+    if missing_reads:
+        raise FileNotFoundError(f"{name}: missing read files: {', '.join(missing_reads)}")
+    node_reads, unmapped_reads = map_reads_minimap2(fasta, read_files)
 
     metric_rows = []
     for hypothesis in HYPOTHESES:
@@ -558,6 +580,8 @@ def run_dataset(
                 spec=spec,
                 tocumg=tocumg,
                 report_path=report_path,
+                node_reads=node_reads,
+                unmapped_reads=unmapped_reads,
             )
         )
     return metric_rows

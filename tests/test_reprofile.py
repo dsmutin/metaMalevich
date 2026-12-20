@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from metamalevich.reprofile import _partition, profile_nodes
@@ -112,6 +114,75 @@ def test_profile_posterior_intervals_exact_width_and_clamping() -> None:
     assert by_taxon[20]["abundance_ci_low"] == pytest.approx(0.0)
     assert by_taxon[20]["relative_abundance_ci_low"] == pytest.approx(0.0)
     assert by_taxon[20]["abundance_ci_high"] == pytest.approx(10.0 + half_width)
+
+
+def test_minimap2_counts_duplicate_names_and_wrapped_fastq(tmp_path: Path) -> None:
+    """Each FASTQ record is counted once, including duplicate names and wrapped lines."""
+    from metamalevich.read_map import map_reads_minimap2
+
+    left = "ACGT" * 80
+    right = "TGCA" * 80
+    fasta = tmp_path / "nodes.fasta"
+    fasta.write_text(f">n1\n{left}\n>n2\n{right}\n", encoding="utf-8")
+    reads = tmp_path / "reads.fastq"
+    reads.write_text(
+        f"@same\n{left[:120]}\n{left[120:200]}\n+\n{'I' * 120}\n{'I' * 80}\n"
+        f"@same\n{right[:200]}\n+\n{'I' * 200}\n"
+        f"@lost\n{'G' * 200}\n+\n{'I' * 200}\n",
+        encoding="utf-8",
+    )
+    node_reads, unmapped = map_reads_minimap2(fasta, [reads])
+    assert node_reads.get("n1", 0.0) == pytest.approx(1.0)
+    assert node_reads.get("n2", 0.0) == pytest.approx(1.0)
+    assert unmapped == pytest.approx(1.0)
+
+
+def test_empty_fastq_is_rejected(tmp_path: Path) -> None:
+    """A compressed FASTQ with no records is not treated as a successful alignment."""
+    import gzip
+    from metamalevich.read_map import map_reads_minimap2
+
+    fasta = tmp_path / "nodes.fasta"
+    fasta.write_text(">n1\n" + "ACGT" * 40 + "\n", encoding="utf-8")
+    empty = tmp_path / "empty.fastq.gz"
+    with gzip.open(empty, "wt", encoding="utf-8") as handle:
+        handle.write("")
+    with pytest.raises(ValueError, match="no reads"):
+        map_reads_minimap2(fasta, [empty])
+
+
+def test_toy_graph_read_alignment_gives_nonzero_assigned_reads() -> None:
+    """Reads aligned to toy nodes produce a non-zero assigned_reads count."""
+    from metamalevich.read_map import map_reads_exact
+
+    sequences = {
+        "n1": "ACGTACGTAAAA",
+        "n2": "TGCATGCAAAAA",
+        "n3": "GGGGCCCCAAAA",
+    }
+    reads = [
+        ("r1", "ACGTACGT"),
+        ("r2", "TGCATGCA"),
+        ("r3", "TTTTAAAA"),
+        ("r4", "ACGT"),
+    ]
+    # r3 is absent from every node. r4 occurs on n1 only.
+    node_reads, unmapped = map_reads_exact(sequences, reads)
+    assert node_reads["n1"] == pytest.approx(2.0)
+    assert node_reads["n2"] == pytest.approx(1.0)
+    assert unmapped == pytest.approx(1.0)
+    taxonomy = parse_kraken_report(REPORT, source="toy", version="toy")
+    rows, summary = profile_nodes(
+        {"n1": {10: 1.0}, "n2": {10: 1.0}, "n3": {}},
+        {"n1": 12, "n2": 12, "n3": 12},
+        taxonomy,
+        node_reads=node_reads,
+        unmapped_reads=unmapped,
+    )
+    assigned = sum(row["assigned_reads"] for row in rows)
+    assert assigned == pytest.approx(3.0)
+    assert summary["unclassified_reads"] == pytest.approx(1.0)
+    assert assigned > 0
 
 
 def test_profile_nodes_computes_assigned_and_unclassified_reads_on_toy_graph() -> None:

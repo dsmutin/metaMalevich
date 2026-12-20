@@ -17,6 +17,7 @@ src/metamalevich/
   native.py                  on-demand C++ compilation (`cpp/kraken_count.cpp`, `cpp/kmer_knn.cpp`)
   taxonomy.py, tables.py     NCBI TAXDUMP / Kraken report parsing and TSV helpers
   evidence.py, aggregate.py  multi-label node evidence graph and aggregations
+  read_map.py                read-to-node alignment counts for assigned_reads
   reprofile.py, evaluate.py  length-weighted profiles and benchmark metrics
   plots.py                   Altair benchmark charts
   flip.py, edge_cut.py       line-graph flip and edge-cut helpers

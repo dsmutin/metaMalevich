@@ -29,6 +29,7 @@ requirements:
     - altair 6.2.2
     - metametro 0.30.8
     - gxx_linux-64 16.2.0
+    - minimap2 2.31 h118bc1c_0
 
 test:
   imports:

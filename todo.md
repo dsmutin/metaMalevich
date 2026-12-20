@@ -35,7 +35,7 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 - [x] Bayesian update on the edge colours: `bayesian_edge`
 - [x] Machine learning in the library: logistic label drop only (`label_drop.logistic_label_drop`)
 - [ ] GCN, GraphSAGE, and GAT. Draft plan in `docs/gnn-plan.md` (#211, pending acceptance); implementation not started.
-- [ ] Path-aware resolver, local subgraphs, and read-to-graph reassignment
+- [ ] Path-aware resolver and local subgraphs. Read-to-graph counts are separate: `assigned_reads` and `unclassified_reads` come from minimap2 alignments of the dataset FASTQ files onto the assembly (`read_map.map_reads_minimap2`).
 
 - [ ] Emit the deepest taxonomic rank the colouring supports, instead of always rolling the score to one configured rank.
 
