@@ -13,6 +13,7 @@ src/metamalevich/
   baseline.py, toy.py        three-node toy pipeline (`status`, `ok`, `input_path`)
   bench.py                   samovar10 benchmark runner, caching, and hypothesis registry
   solve.py                   MetaMetro bench build + colouring + resolver + gold metrics
+  compare.py                 reproducible resolver comparison against raw Kraken 2 baseline
   community_solve.py         colour an existing community FASTG with MetaMetro and score origin-genome gold
   bridge.py, tocumg.py       MetaMetro CFA / CDBG / ToCUMG integration
   colourings_used.py         colourings_used records (name, namespace, variant, parameters, source, status, colour ids)
