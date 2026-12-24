@@ -16,6 +16,7 @@ from metamalevich.compare import (
     compute_colouring_stability,
     format_markdown_table,
     parse_raw_kraken2_calls,
+    score_read_level_kraken2,
 )
 from metamalevich.taxonomy import parse_taxdump
 
@@ -370,3 +371,134 @@ def test_compare_validation_errors(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError, match="Kraken 2 output file not found"):
         parse_raw_kraken2_calls(tmp_path / "missing.kraken")
+
+
+def test_compare_propagates_bench_libraries_and_read_binning_baseline(tmp_path: Path) -> None:
+    """#1372: compare reports bench_libraries and read-level Kraken 2 scores via read_binning."""
+    import yaml
+
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    bench_dir, kraken_path = _write_kraken_for_bench("bubble_strain_2", tmp_path)
+
+    # Rebuild bench with kraken2 colouring and inject libraries + read_to_genome + taxon_values.
+    from metametro.bench.build import build
+
+    built = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "built_b2",
+        kraken_output=kraken_path,
+        colourings=["kraken2"],
+    )
+    manifest_path = built.outdir / "manifest.yaml"
+    manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+    manifest["libraries"] = [
+        {"library_id": "illumina_pe", "technology": "illumina", "layout": "PE", "sample_id": "S1"},
+        {"library_id": "ont_se", "technology": "ont", "layout": "SE", "sample_id": "S1"},
+    ]
+    manifest_path.write_text(yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8")
+
+    gt_dir = built.outdir / "ground_truth"
+    gt_dir.mkdir(parents=True, exist_ok=True)
+    (gt_dir / "taxon_values.tsv").write_text(
+        "taxon\trank\tname\tgenome\n562\tspecies\tEscherichia coli\tG1\n573\tspecies\tKlebsiella pneumoniae\tG2\n",
+        encoding="utf-8",
+    )
+    (gt_dir / "read_to_genome.tsv").write_text(
+        "read_id\tgenome_id\tambiguous\n"
+        "r1/1\tG1\tno\n"
+        "r1/2\tG1\tno\n"
+        "r2/1\tG1\tno\n"
+        "r3/1\tG1\tno\n"
+        "r4/1\tG2\tno\n"
+        "r5/1\tG1\tyes\n",
+        encoding="utf-8",
+    )
+    read_kraken = tmp_path / "reads.kraken"
+    read_kraken.write_text(
+        "C\tr1/1\t562\t150\t562:50\n"  # TP at species & genus
+        "C\tr1/2\t562\t150\t562:50\n"  # same fragment r1
+        "C\tr2/1\t561\t150\t561:40\n"  # VP at species (genus ancestor), TP at genus
+        "C\tr3/1\t573\t150\t573:40\n"  # FP at species & genus
+        "U\tr4/1\t0\t150\t0:40\n"      # FN at species & genus
+        "C\tr5/1\t562\t150\t562:50\n", # skipped (ambiguous=yes)
+        encoding="utf-8",
+    )
+
+    taxonomy = parse_taxdump(taxdump)
+    report_nodes = compare_bench_against_kraken2(
+        built.outdir,
+        taxonomy,
+        kraken_output=kraken_path,
+        workdir=tmp_path / "cmp_nodes",
+        resolvers=("hard",),
+        colouring_sets=(("kraken2",),),
+        read_kraken_output=read_kraken,
+        nodes_dmp=taxdump / "nodes.dmp",
+    )
+    report_tax = compare_bench_against_kraken2(
+        built.outdir,
+        taxonomy,
+        kraken_output=kraken_path,
+        workdir=tmp_path / "cmp_tax",
+        resolvers=("hard",),
+        colouring_sets=(("kraken2",),),
+        read_kraken_output=read_kraken,
+        nodes_dmp=None,
+    )
+
+    assert report_nodes["libraries"] == [
+        {"library_id": "illumina_pe", "technology": "illumina", "layout": "PE", "sample_id": "S1"},
+        {"library_id": "ont_se", "technology": "ont", "layout": "SE", "sample_id": "S1"},
+    ]
+    assert report_tax["libraries"] == report_nodes["libraries"]
+
+    rb = report_nodes["read_binning_baseline"]
+    assert rb is not None
+    assert rb["ranks"] == report_tax["read_binning_baseline"]["ranks"]
+
+    sp = rb["ranks"]["species"]
+    assert sp["total"] == 4
+    assert sp["tp"] == 1
+    assert sp["fp"] == 1
+    assert sp["fn"] == 1
+    assert sp["vp"] == 1
+    assert sp["ambiguous_skipped"] == 1
+    assert sp["sensitivity"] == pytest.approx(0.25)
+    assert sp["ppv"] == pytest.approx(0.5)
+    assert sp["coverage"] == pytest.approx(0.75)
+
+    gn = rb["ranks"]["genus"]
+    assert gn["total"] == 4
+    assert gn["tp"] == 2
+    assert gn["fp"] == 1
+    assert gn["fn"] == 1
+    assert gn["vp"] == 0
+    assert gn["sensitivity"] == pytest.approx(0.5)
+    assert gn["ppv"] == pytest.approx(2.0 / 3.0)
+
+    md = format_markdown_table(report_nodes)
+    assert "Libraries: `illumina_pe` (illumina/PE, sample=S1), `ont_se` (ont/SE, sample=S1)." in md
+    assert "Read-level Kraken 2 baseline (`metametro.bench.scoring.read_binning`):" in md
+    assert "| `species` | 4 | 1 | 1 | 1 | 1 |" in md
+    assert "| `genus` | 4 | 2 | 1 | 1 | 0 |" in md
+
+
+def test_score_read_level_kraken2_absent_vs_explicit_errors(tmp_path: Path) -> None:
+    """#1372: absent read-level inputs return None; explicit requests fail loudly if truth is missing."""
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    taxonomy = parse_taxdump(taxdump)
+    empty_bench = tmp_path / "empty_bench"
+    empty_bench.mkdir()
+
+    assert score_read_level_kraken2(empty_bench, taxonomy=taxonomy) is None
+
+    read_kraken = tmp_path / "reads.kraken"
+    read_kraken.write_text("C\tr1\t562\t150\t562:50\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError, match="read_to_genome.tsv"):
+        score_read_level_kraken2(empty_bench, read_kraken_output=read_kraken, taxonomy=taxonomy)
+
+    gt = empty_bench / "ground_truth"
+    gt.mkdir()
+    (gt / "read_to_genome.tsv").write_text("read_id\tgenome_id\n1\tG1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="genome_to_taxid"):
+        score_read_level_kraken2(empty_bench, read_kraken_output=read_kraken, taxonomy=taxonomy)

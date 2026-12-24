@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
+import csv
 from pathlib import Path
-from typing import Sequence
 
 from .solve import (
     DEFAULT_SOLVE_RANK,
@@ -27,6 +28,19 @@ DEFAULT_COMPARE_RESOLVERS: tuple[str, ...] = (
     "gated_neighbour",
     "path_consensus",
 )
+DEFAULT_READ_BINNING_RANKS: tuple[str, ...] = ("species", "genus")
+
+_SHORT_TO_NCBI_RANK: dict[str, str] = {
+    "D": "superkingdom",
+    "K": "kingdom",
+    "P": "phylum",
+    "C": "class",
+    "O": "order",
+    "F": "family",
+    "G": "genus",
+    "S": "species",
+    "R": "no rank",
+}
 
 
 def parse_raw_kraken2_calls(kraken_output: Path) -> dict[str, int]:
@@ -52,6 +66,171 @@ def parse_raw_kraken2_calls(kraken_output: Path) -> dict[str, int]:
             else:
                 calls[seq_id] = 0
     return calls
+
+
+def _find_read_to_genome(bench_dir: Path) -> Path | None:
+    for candidate in (
+        bench_dir / "ground_truth" / "read_to_genome.tsv",
+        bench_dir / "reads" / "ground_truth" / "read_to_genome.tsv",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _find_read_kraken_output(bench_dir: Path) -> Path | None:
+    for candidate in (
+        bench_dir / "reads" / "kraken2.output",
+        bench_dir / "kraken2" / "reads.kraken",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _load_genome_to_taxid(bench_dir: Path) -> dict[str, int]:
+    """Extract ``{genome_id: int_taxid}`` from bench ground-truth metadata when available."""
+    mapping: dict[str, int] = {}
+    candidates = (
+        (bench_dir / "ground_truth" / "taxon_values.tsv", ("genome", "genome_id"), ("taxon", "taxid")),
+        (bench_dir / "ground_truth" / "metadata.tsv", ("genome_id", "genome"), ("taxid", "taxon")),
+        (bench_dir / "metadata.tsv", ("genome_id", "genome"), ("taxid", "taxon")),
+    )
+    for path, genome_cols, taxid_cols in candidates:
+        if not path.is_file():
+            continue
+        with path.open("r", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle, delimiter="\t")
+            headers = reader.fieldnames or []
+            g_col = next((c for c in genome_cols if c in headers), None)
+            t_col = next((c for c in taxid_cols if c in headers), None)
+            if g_col is None or t_col is None:
+                continue
+            for row in reader:
+                gid = (row.get(g_col) or "").strip()
+                raw_tid = (row.get(t_col) or "").strip()
+                if gid and raw_tid.isdigit() and int(raw_tid) > 0:
+                    mapping[gid] = int(raw_tid)
+        if mapping:
+            return mapping
+    return mapping
+
+
+def _taxonomy_to_parents_ranks(taxonomy: Taxonomy) -> tuple[dict[int, int], dict[int, str]]:
+    parents: dict[int, int] = {}
+    ranks: dict[int, str] = {}
+    for tid, rec in taxonomy.by_id.items():
+        parents[tid] = rec.parent_taxon_id if rec.parent_taxon_id is not None else tid
+        rank_text = (rec.rank or "").strip()
+        ranks[tid] = _SHORT_TO_NCBI_RANK.get(rank_text, rank_text.lower() or "no rank")
+    return parents, ranks
+
+
+def score_read_level_kraken2(
+    bench_dir: Path,
+    *,
+    read_kraken_output: Path | None = None,
+    read_to_genome: Path | None = None,
+    genome_to_taxid: Mapping[str, int] | None = None,
+    nodes_dmp: Path | None = None,
+    taxonomy: Taxonomy | None = None,
+    ranks: Sequence[str] = DEFAULT_READ_BINNING_RANKS,
+) -> dict | None:
+    """Evaluate a read-level Kraken 2 baseline via ``metametro.bench.scoring.read_binning``.
+
+    Returns ``None`` when no read-level Kraken 2 output was passed or found in
+    ``bench_dir``, or when auto-discovery finds no ``read_to_genome.tsv`` or
+    numeric ``genome_to_taxid`` metadata. When ``read_kraken_output`` is passed
+    explicitly, missing truth tables or taxonomy inputs raise immediately.
+    """
+    from metametro.bench.scoring.read_binning import (
+        parse_kraken2_read_calls,
+        score_kraken2_output,
+        score_read_binning,
+    )
+    from metametro.tables import read_tsv
+
+    bench_path = Path(bench_dir)
+    explicit = read_kraken_output is not None
+    kraken_path = Path(read_kraken_output) if read_kraken_output is not None else _find_read_kraken_output(bench_path)
+    if kraken_path is None:
+        return None
+    if not kraken_path.is_file():
+        raise FileNotFoundError(f"Read-level Kraken 2 output file not found: {kraken_path}")
+
+    r2g_path = Path(read_to_genome) if read_to_genome is not None else _find_read_to_genome(bench_path)
+    if r2g_path is None:
+        if explicit:
+            raise FileNotFoundError(f"read_to_genome.tsv not found in {bench_path}")
+        return None
+    if not r2g_path.is_file():
+        raise FileNotFoundError(f"read_to_genome table not found: {r2g_path}")
+
+    g2t = dict(genome_to_taxid) if genome_to_taxid is not None else _load_genome_to_taxid(bench_path)
+    if not g2t:
+        if explicit:
+            raise ValueError(f"No numeric genome_to_taxid metadata found for {bench_path}")
+        return None
+
+    chosen_ranks = tuple(str(r) for r in ranks)
+    if not chosen_ranks:
+        raise ValueError("ranks must not be empty")
+
+    nodes_path = Path(nodes_dmp) if nodes_dmp is not None else None
+    rank_scores: dict[str, dict] = {}
+    if nodes_path is not None and nodes_path.is_file():
+        for eval_rank in chosen_ranks:
+            score = score_kraken2_output(
+                kraken_path,
+                r2g_path,
+                g2t,
+                nodes_path,
+                rank=eval_rank,
+                truth_source=r2g_path.name,
+            )
+            rank_scores[eval_rank] = score.to_dict()
+    else:
+        if taxonomy is None:
+            raise ValueError("Either nodes_dmp or taxonomy must be provided for read-level Kraken 2 scoring")
+        parents, tax_ranks = _taxonomy_to_parents_ranks(taxonomy)
+        headers, rows = read_tsv(r2g_path)
+        for col in ("read_id", "genome_id"):
+            if col not in headers:
+                raise ValueError(f"{r2g_path} is missing required column {col!r}")
+        truth_taxids: dict[str, int] = {}
+        ambiguous_frags: set[str] = set()
+        for row in rows:
+            read_id = (row.get("read_id") or "").strip()
+            if not read_id:
+                continue
+            frag_id = read_id[:-2] if (read_id.endswith("/1") or read_id.endswith("/2")) else read_id
+            if (row.get("ambiguous") or "no").strip().lower() == "yes":
+                ambiguous_frags.add(frag_id)
+                continue
+            gid = (row.get("genome_id") or "").strip()
+            if gid not in g2t:
+                raise ValueError(f"unknown genome_id {gid!r} in {r2g_path}")
+            truth_taxids[frag_id] = int(g2t[gid])
+        for frag_id in ambiguous_frags:
+            truth_taxids.pop(frag_id, None)
+        predictions = parse_kraken2_read_calls(kraken_path)
+        for eval_rank in chosen_ranks:
+            score = score_read_binning(
+                predictions,
+                truth_taxids,
+                parents,
+                tax_ranks,
+                rank=eval_rank,
+                truth_source=r2g_path.name,
+                ambiguous_skipped=len(ambiguous_frags),
+            )
+            rank_scores[eval_rank] = score.to_dict()
+
+    return {
+        "kraken_output": str(kraken_path),
+        "read_to_genome": str(r2g_path),
+        "ranks": rank_scores,
+    }
 
 
 def _raw_kraken2_distributions(
@@ -193,6 +372,11 @@ def compare_bench_against_kraken2(
     resolvers: Sequence[str] = DEFAULT_COMPARE_RESOLVERS,
     colouring_sets: Sequence[Sequence[str]] = ((TAXONOMIC_COLOURING,),),
     rank: str = DEFAULT_SOLVE_RANK,
+    read_kraken_output: Path | None = None,
+    read_to_genome: Path | None = None,
+    genome_to_taxid: Mapping[str, int] | None = None,
+    nodes_dmp: Path | None = None,
+    read_binning_ranks: Sequence[str] = DEFAULT_READ_BINNING_RANKS,
 ) -> dict:
     """Compare metaMalevich resolvers against the raw Kraken 2 column-3 baseline.
 
@@ -200,13 +384,18 @@ def compare_bench_against_kraken2(
     the bench's unitigs using the same ``solve._gold_metrics`` scorer, then runs
     each metaMalevich resolver on every requested colouring set, computes deltas
     versus ``raw_kraken2``, and checks profile/metric invariance across
-    colouring sets.
+    colouring sets. Propagates bench ``libraries`` metadata via
+    ``metametro.bench.bench_libraries`` and, when read-level Kraken 2 output
+    and ``read_to_genome`` metadata are present, reports read-binning scores
+    via ``metametro.bench.scoring.read_binning``.
 
     Note: ``solve._resolve_built`` currently reads only the ``kraken2``
     taxonomic colouring namespace, so invariance across colouring sets that add
     non-taxonomic layers (e.g. ``composition_kmeans``, ``decaying``) verifies by
     construction that extra layers do not perturb taxonomic resolution.
     """
+    from metametro.bench import bench_libraries
+
     chosen_resolvers = [str(r) for r in resolvers]
     if not chosen_resolvers:
         raise ValueError("resolvers must not be empty")
@@ -224,6 +413,7 @@ def compare_bench_against_kraken2(
     bench_path = Path(bench_dir)
     kraken_path = Path(kraken_output)
     work_path = Path(workdir)
+    libraries = [lib.to_manifest_dict() for lib in bench_libraries(bench_path)]
 
     # 1. Raw Kraken 2 baseline directly from column 3 of kraken_output.
     graph, raw_dist, lengths = _raw_kraken2_distributions(bench_path, kraken_path)
@@ -284,6 +474,15 @@ def compare_bench_against_kraken2(
             rows.append(entry)
 
     stability = compute_colouring_stability(rows, chosen_resolvers)
+    read_binning = score_read_level_kraken2(
+        bench_path,
+        read_kraken_output=read_kraken_output,
+        read_to_genome=read_to_genome,
+        genome_to_taxid=genome_to_taxid,
+        nodes_dmp=nodes_dmp,
+        taxonomy=taxonomy,
+        ranks=read_binning_ranks,
+    )
 
     return {
         "bench_dir": str(bench_path),
@@ -292,6 +491,8 @@ def compare_bench_against_kraken2(
         "rank": rank,
         "resolvers": chosen_resolvers,
         "colouring_sets": [list(cs) for cs in chosen_sets],
+        "libraries": libraries,
+        "read_binning_baseline": read_binning,
         "rows": rows,
         "stability": stability,
     }
@@ -309,6 +510,10 @@ def compare_synthetic_bench(
         ("kraken2", "composition_kmeans", "decaying"),
     ),
     rank: str = DEFAULT_SOLVE_RANK,
+    read_kraken_output: Path | None = None,
+    read_to_genome: Path | None = None,
+    genome_to_taxid: Mapping[str, int] | None = None,
+    read_binning_ranks: Sequence[str] = DEFAULT_READ_BINNING_RANKS,
 ) -> dict:
     """Build an in-process MetaMetro bench with fixed Kraken 2 output and compare resolvers."""
     from metametro.bench.build import build
@@ -326,7 +531,8 @@ def compare_synthetic_bench(
         kraken_output=Path(kraken_output),
         colourings=all_colourings,
     )
-    taxonomy = parse_taxdump(Path(taxdump_dir))
+    taxdump_path = Path(taxdump_dir)
+    taxonomy = parse_taxdump(taxdump_path)
     report = compare_bench_against_kraken2(
         result.outdir,
         taxonomy,
@@ -335,6 +541,11 @@ def compare_synthetic_bench(
         resolvers=resolvers,
         colouring_sets=colouring_sets,
         rank=rank,
+        read_kraken_output=read_kraken_output,
+        read_to_genome=read_to_genome,
+        genome_to_taxid=genome_to_taxid,
+        nodes_dmp=taxdump_path / "nodes.dmp",
+        read_binning_ranks=read_binning_ranks,
     )
     report["bench_name"] = bench_name
     return report
@@ -380,4 +591,29 @@ def format_markdown_table(report: dict) -> str:
         f"Non-taxonomic colouring-set check across {len(report['colouring_sets'])} set(s): "
         f"{status} (max profile L1 diff: {max_diff:.6f}; `solve` currently reads only the `kraken2` namespace)."
     )
+    libraries = report.get("libraries") or []
+    if libraries:
+        lib_parts = []
+        for lib in libraries:
+            detail = lib.get("technology", "")
+            if lib.get("layout"):
+                detail = f"{detail}/{lib['layout']}"
+            if lib.get("sample_id"):
+                detail = f"{detail}, sample={lib['sample_id']}"
+            lib_parts.append(f"`{lib['library_id']}` ({detail})")
+        lines.append(f"Libraries: {', '.join(lib_parts)}.")
+    read_binning = report.get("read_binning_baseline")
+    if read_binning and read_binning.get("ranks"):
+        lines.append("")
+        lines.append("Read-level Kraken 2 baseline (`metametro.bench.scoring.read_binning`):")
+        lines.append("")
+        lines.append("| Rank | Total | TP | FP | FN | VP | Sensitivity | PPV | F1 | Coverage |")
+        lines.append("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+        for eval_rank, score in read_binning["ranks"].items():
+            lines.append(
+                f"| `{eval_rank}` | {score['total']} | {score['tp']} | {score['fp']} | "
+                f"{score['fn']} | {score['vp']} | "
+                f"{_fmt(score['sensitivity'])} | {_fmt(score['ppv'])} | "
+                f"{_fmt(score['f1'])} | {_fmt(score['coverage'])} |"
+            )
     return "\n".join(lines) + "\n"
