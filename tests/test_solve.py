@@ -1674,3 +1674,100 @@ def test_a_selected_colouring_that_writes_no_colours_is_an_error_row(
     assert row["build_status"] == "error"
     assert "review_copy" in row["error"]
     assert "Traceback" not in captured.err
+    by_name = {entry["name"]: entry for entry in row["colourings_used"]}
+    assert by_name["review_copy"]["n_colour_ids"] == 0
+
+
+def test_default_solve_records_colouring_parameters_and_skipped_status(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#199: default solve records parameters and marks a skipped default colouring status=skipped."""
+    from metametro.bench import colourings as registry
+
+    summary = solve_benches(
+        ["bubble_strain_2"], tmp_path / "full", kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    by_name = {entry["name"]: entry for entry in summary["benches"][0]["colourings_used"]}
+    assert by_name["composition_kmeans"]["parameters"] == {
+        "composition_k": 4,
+        "composition_n_clusters": 8,
+        "composition_seed": 0,
+    }
+    assert by_name["decaying"]["parameters"] == {
+        "decay": 0.5,
+        "decay_iterations": 4,
+        "decay_threshold": 0.5,
+    }
+
+    import dataclasses
+
+    monkeypatch.setitem(
+        registry._REGISTRY,
+        "decaying",
+        dataclasses.replace(registry._REGISTRY["decaying"], available=lambda _g, _c: False),
+    )
+    skipped_summary = solve_benches(
+        ["bubble_strain_2"], tmp_path / "skipped", kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    row = skipped_summary["benches"][0]
+    assert row["colourings_skipped"] == ["decaying"]
+    skipped_by_name = {entry["name"]: entry for entry in row["colourings_used"]}
+    assert skipped_by_name["decaying"]["status"] == "skipped"
+    assert skipped_by_name["decaying"]["n_colour_ids"] == 0
+
+
+def test_metametro_bench_reads_manifest_parameters_source_and_rejects_unknown(
+    tmp_path: Path,
+    bubble_kraken: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#199: --metametro-bench reads parameters and source from manifest.yaml and validates --colouring."""
+    from metametro.bench.build import build
+
+    custom_dir = tmp_path / "custom"
+    default_dir = tmp_path / "default"
+    custom_bench = build(
+        "bubble_strain_2",
+        root=custom_dir,
+        kraken_output=bubble_kraken,
+        composition_k=3,
+        composition_n_clusters=3,
+    ).outdir
+    default_bench = build(
+        "bubble_strain_2",
+        root=default_dir,
+        kraken_output=bubble_kraken,
+        composition_k=4,
+        composition_n_clusters=8,
+    ).outdir
+
+    assert main(["--metametro-bench", str(custom_bench)]) == 0
+    custom_json = json.loads(capsys.readouterr().out)
+    custom_used = {entry["name"]: entry for entry in custom_json["colourings_used"]}
+    assert custom_used["composition_kmeans"]["parameters"] == {
+        "composition_k": 3,
+        "composition_n_clusters": 3,
+    }
+    assert custom_used["decaying"]["parameters"] is None
+    assert custom_used["composition_kmeans"]["source"]["tool"] == "metametro"
+    assert custom_used["composition_kmeans"]["source"]["version"] is not None
+
+    assert main(["--metametro-bench", str(default_bench)]) == 0
+    default_json = json.loads(capsys.readouterr().out)
+    assert custom_json["colourings_used"] != default_json["colourings_used"]
+
+    # Namespace token resolves to the colouring recorded in manifest.yaml.
+    assert main(["--metametro-bench", str(custom_bench), "--colouring", "composition"]) == 0
+    ns_json = json.loads(capsys.readouterr().out)
+    (comp_entry,) = ns_json["colourings_used"]
+    assert comp_entry["name"] == "composition_kmeans"
+    assert comp_entry["parameters"] == {"composition_k": 3, "composition_n_clusters": 3}
+
+    # Unknown name fails with exit 1 and a clear message, no traceback.
+    assert main(["--metametro-bench", str(custom_bench), "--colouring", "no_such_layer"]) == 1
+    captured = capsys.readouterr()
+    assert "unknown colouring or namespace" in captured.err
+    assert "Traceback" not in captured.err

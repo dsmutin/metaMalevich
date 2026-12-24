@@ -13,7 +13,7 @@ import importlib.util
 import os
 from pathlib import Path
 
-from metamalevich.colourings_used import describe_colourings
+from metamalevich.colourings_used import describe_colourings, load_bench_manifest
 from metamalevich.solve import RESOLVER, SOLVE_COLOURINGS, _is_empty_layer_error, _resolve_built
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
 
@@ -314,12 +314,18 @@ def solve_community_work(
                 destination / "solve",
                 rank,
                 colourings_used=list(made.colourings),
-                colourings_requested=None if colourings is None else list(layers),
+                colourings_requested=list(layers),
             )
         )
     except (ValueError, OSError, RuntimeError) as exc:
         if not _is_empty_layer_error(exc):
             raise
+        from metametro.bench import load_bench_cdbg
+
+        try:
+            full_colors = load_bench_cdbg(destination).colors
+        except Exception:
+            full_colors = None
         row.update(
             {
                 "build_status": "error",
@@ -327,7 +333,9 @@ def solve_community_work(
                 "error": f"{work.name}: {exc}",
                 "colourings_used": describe_colourings(
                     list(made.colourings),
-                    requested=None if colourings is None else list(layers),
+                    requested=list(layers),
+                    colors=full_colors,
+                    manifest=load_bench_manifest(destination),
                 ),
             }
         )

@@ -27,7 +27,7 @@ from metamalevich.evaluate import (
 from metamalevich.genus_plurality import genus_plurality
 from metamalevich.resolve import argmax_taxon, resolve
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
-from metamalevich.colourings_used import describe_colourings
+from metamalevich.colourings_used import describe_colourings, load_bench_manifest
 from metamalevich.tocumg import load_selected
 
 TAXONOMIC_COLOURING = "kraken2"
@@ -263,7 +263,7 @@ def solve_benches(
                         root / "solve" / spec.name,
                         rank,
                         colourings_used=list(result.colourings),
-                        colourings_requested=None if colourings is None else list(layers),
+                        colourings_requested=list(layers),
                     )
                 )
             except _BUILD_ERRORS as exc:
@@ -271,6 +271,12 @@ def solve_benches(
                     raise
                 # A built bench whose selected layer is empty or unreadable fails
                 # only its own row, with a JSON summary (#199).
+                from metametro.bench import load_bench_cdbg
+
+                try:
+                    full_colors = load_bench_cdbg(Path(result.outdir)).colors
+                except Exception:
+                    full_colors = None
                 row.update(
                     {
                         "build_status": "error",
@@ -278,7 +284,9 @@ def solve_benches(
                         "error": f"{spec.name}: {exc}",
                         "colourings_used": describe_colourings(
                             list(result.colourings),
-                            requested=None if colourings is None else list(layers),
+                            requested=list(layers),
+                            colors=full_colors,
+                            manifest=load_bench_manifest(Path(result.outdir)),
                         ),
                     }
                 )
@@ -485,6 +493,7 @@ def _resolve_built(
         [str(name) for name in (colourings_used if colourings_used is not None else colourings)],
         requested=colourings_requested,
         colors=full_colors,
+        manifest=load_bench_manifest(Path(outdir)),
     )
     metrics_payload = {
         "resolver": resolver,

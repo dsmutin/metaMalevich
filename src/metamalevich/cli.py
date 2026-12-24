@@ -123,7 +123,11 @@ def main(argv: list[str] | None = None) -> int:
         from metametro.bench.colourings import colouring_namespace, registered_names
         from metametro.errors import ContractError
 
-        from metamalevich.colourings_used import describe_colourings
+        from metamalevich.colourings_used import (
+            describe_colourings,
+            load_bench_manifest,
+            resolve_bench_tokens,
+        )
 
         bench_dir = Path(args.metametro_bench)
         try:
@@ -149,12 +153,11 @@ def main(argv: list[str] | None = None) -> int:
             print(exc, file=sys.stderr)
             return 1
         namespaces = sorted({row["namespace"] for row in graph.colors or []})
+        manifest = load_bench_manifest(bench_dir)
         if args.colourings:
-            used_names = [
-                token if token in registered_names() else token for token in args.colourings
-            ]
+            used_names = resolve_bench_tokens(args.colourings, manifest)
         else:
-            used_names = _manifest_colourings(bench_dir) or namespaces
+            used_names = [str(name) for name in (manifest or {}).get("colourings") or []] or namespaces
         summary = {
             "status": "ok",
             "ok": True,
@@ -163,7 +166,12 @@ def main(argv: list[str] | None = None) -> int:
             "n_links": len(graph.links),
             "namespaces": namespaces,
             "colourings": list(args.colourings or []),
-            "colourings_used": describe_colourings(used_names, colors=full.colors),
+            "colourings_used": describe_colourings(
+                used_names,
+                colors=full.colors,
+                manifest=manifest,
+                assume_defaults=False,
+            ),
         }
         _emit(json.dumps(summary, indent=2), args.output)
         return 0
@@ -276,12 +284,3 @@ if __name__ == "__main__":
     raise SystemExit(main())
 
 
-def _manifest_colourings(bench_dir: Path) -> list[str]:
-    """Colouring names MetaMetro recorded in the bench ``manifest.yaml``, if any."""
-    import yaml
-
-    path = Path(bench_dir) / "manifest.yaml"
-    if not path.is_file():
-        return []
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    return [str(name) for name in data.get("colourings") or []]
