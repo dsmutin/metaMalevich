@@ -72,6 +72,7 @@ def _find_read_to_genome(bench_dir: Path) -> Path | None:
     for candidate in (
         bench_dir / "ground_truth" / "read_to_genome.tsv",
         bench_dir / "reads" / "ground_truth" / "read_to_genome.tsv",
+        bench_dir / "reads" / "metadata.tsv",
     ):
         if candidate.is_file():
             return candidate
@@ -138,16 +139,25 @@ def score_read_level_kraken2(
 ) -> dict | None:
     """Evaluate a read-level Kraken 2 baseline via ``metametro.bench.scoring.read_binning``.
 
+    Auto-discovery search order when explicit paths are omitted:
+    - read-level Kraken 2 output: ``reads/kraken2.output``, ``kraken2/reads.kraken``;
+    - read-to-genome truth table: ``ground_truth/read_to_genome.tsv``,
+      ``reads/ground_truth/read_to_genome.tsv``, ``reads/metadata.tsv``;
+    - numeric ``genome_to_taxid`` metadata: ``ground_truth/taxon_values.tsv``,
+      ``ground_truth/metadata.tsv``, ``metadata.tsv``.
+
     Returns ``None`` when no read-level Kraken 2 output was passed or found in
-    ``bench_dir``, or when auto-discovery finds no ``read_to_genome.tsv`` or
-    numeric ``genome_to_taxid`` metadata. When ``read_kraken_output`` is passed
-    explicitly, missing truth tables or taxonomy inputs raise immediately.
+    ``bench_dir``, or when auto-discovery finds no read-to-genome truth table or
+    numeric ``genome_to_taxid`` metadata. When ``read_kraken_output`` or
+    ``nodes_dmp`` is passed explicitly, missing files or conflicting truth
+    entries raise immediately.
     """
     from metametro.bench.scoring.read_binning import (
         parse_kraken2_read_calls,
         score_kraken2_output,
         score_read_binning,
     )
+    from metametro.errors import ContractError
     from metametro.tables import read_tsv
 
     bench_path = Path(bench_dir)
@@ -177,8 +187,10 @@ def score_read_level_kraken2(
         raise ValueError("ranks must not be empty")
 
     nodes_path = Path(nodes_dmp) if nodes_dmp is not None else None
+    if nodes_path is not None and not nodes_path.is_file():
+        raise FileNotFoundError(f"NCBI nodes.dmp not found: {nodes_path}")
     rank_scores: dict[str, dict] = {}
-    if nodes_path is not None and nodes_path.is_file():
+    if nodes_path is not None:
         for eval_rank in chosen_ranks:
             score = score_kraken2_output(
                 kraken_path,
@@ -210,7 +222,13 @@ def score_read_level_kraken2(
             gid = (row.get("genome_id") or "").strip()
             if gid not in g2t:
                 raise ValueError(f"unknown genome_id {gid!r} in {r2g_path}")
-            truth_taxids[frag_id] = int(g2t[gid])
+            taxid = int(g2t[gid])
+            prev = truth_taxids.get(frag_id)
+            if prev is not None and prev != taxid:
+                raise ContractError(
+                    [f"conflicting truth taxids for fragment {frag_id!r} in {r2g_path}: {prev} vs {taxid}"]
+                )
+            truth_taxids[frag_id] = taxid
         for frag_id in ambiguous_frags:
             truth_taxids.pop(frag_id, None)
         predictions = parse_kraken2_read_calls(kraken_path)

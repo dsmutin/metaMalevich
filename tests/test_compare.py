@@ -479,8 +479,9 @@ def test_compare_propagates_bench_libraries_and_read_binning_baseline(tmp_path: 
     md = format_markdown_table(report_nodes)
     assert "Libraries: `illumina_pe` (illumina/PE, sample=S1), `ont_se` (ont/SE, sample=S1)." in md
     assert "Read-level Kraken 2 baseline (`metametro.bench.scoring.read_binning`):" in md
-    assert "| `species` | 4 | 1 | 1 | 1 | 1 |" in md
-    assert "| `genus` | 4 | 2 | 1 | 1 | 0 |" in md
+    # N3 (M11): assert full Sensitivity, PPV, F1, Coverage columns in order.
+    assert "| `species` | 4 | 1 | 1 | 1 | 1 | 0.250 | 0.500 | 0.333 | 0.750 |" in md
+    assert "| `genus` | 4 | 2 | 1 | 1 | 0 | 0.500 | 0.667 | 0.571 | 0.750 |" in md
 
 
 def test_score_read_level_kraken2_absent_vs_explicit_errors(tmp_path: Path) -> None:
@@ -502,3 +503,194 @@ def test_score_read_level_kraken2_absent_vs_explicit_errors(tmp_path: Path) -> N
     (gt / "read_to_genome.tsv").write_text("read_id\tgenome_id\n1\tG1\n", encoding="utf-8")
     with pytest.raises(ValueError, match="genome_to_taxid"):
         score_read_level_kraken2(empty_bench, read_kraken_output=read_kraken, taxonomy=taxonomy)
+
+
+def test_score_read_level_kraken2_nodes_dmp_matches_metametro_directly_and_missing_nodes_raises(
+    tmp_path: Path,
+) -> None:
+    """#1374 N1 (M03) & N7: nodes_dmp branch matches score_kraken2_output with taxonomy=None; missing nodes_dmp raises FileNotFoundError."""
+    from metametro.bench.scoring.read_binning import score_kraken2_output
+
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    nodes_dmp = taxdump / "nodes.dmp"
+    taxonomy = parse_taxdump(taxdump)
+
+    bench = tmp_path / "bench"
+    gt = bench / "ground_truth"
+    gt.mkdir(parents=True)
+    r2g = gt / "read_to_genome.tsv"
+    r2g.write_text(
+        "read_id\tgenome_id\tambiguous\n"
+        "r1/1\tG1\tno\n"
+        "r1/2\tG1\tno\n"
+        "r2/1\tG1\tno\n"
+        "r3/1\tG2\tno\n",
+        encoding="utf-8",
+    )
+    (gt / "taxon_values.tsv").write_text(
+        "taxon\trank\tname\tgenome\n562\tspecies\tEscherichia coli\tG1\n573\tspecies\tKlebsiella pneumoniae\tG2\n",
+        encoding="utf-8",
+    )
+    read_kraken = tmp_path / "reads.kraken"
+    read_kraken.write_text(
+        "C\tr1/1\t562\t150\t562:50\n"
+        "C\tr1/2\t562\t150\t562:50\n"
+        "C\tr2/1\t561\t150\t561:40\n"
+        "C\tr3/1\t573\t150\t573:40\n",
+        encoding="utf-8",
+    )
+
+    # N1 (M03): taxonomy=None forces the nodes_dmp branch; verify exact match with MetaMetro's score_kraken2_output.
+    res = score_read_level_kraken2(
+        bench,
+        read_kraken_output=read_kraken,
+        nodes_dmp=nodes_dmp,
+        taxonomy=None,
+        ranks=("species", "genus"),
+    )
+    assert res is not None
+    expected_sp = score_kraken2_output(
+        read_kraken, r2g, {"G1": 562, "G2": 573}, nodes_dmp, rank="species", truth_source="read_to_genome.tsv"
+    ).to_dict()
+    expected_gn = score_kraken2_output(
+        read_kraken, r2g, {"G1": 562, "G2": 573}, nodes_dmp, rank="genus", truth_source="read_to_genome.tsv"
+    ).to_dict()
+    assert res["ranks"]["species"] == expected_sp
+    assert res["ranks"]["genus"] == expected_gn
+
+    # N7: explicit nonexistent nodes_dmp raises FileNotFoundError even when taxonomy is supplied.
+    missing_nodes = tmp_path / "does_not_exist" / "nodes.dmp"
+    with pytest.raises(FileNotFoundError, match="nodes.dmp"):
+        score_read_level_kraken2(bench, read_kraken_output=read_kraken, nodes_dmp=missing_nodes, taxonomy=taxonomy)
+    with pytest.raises(FileNotFoundError, match="nodes.dmp"):
+        score_read_level_kraken2(bench, read_kraken_output=read_kraken, nodes_dmp=missing_nodes, taxonomy=None)
+
+
+def test_score_read_level_kraken2_mate_conflict_raises_contract_error_in_taxonomy_branch(
+    tmp_path: Path,
+) -> None:
+    """#1374 N6: conflicting truth genomes for paired mates raise ContractError in both Taxonomy and nodes_dmp branches."""
+    from metametro.errors import ContractError
+
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    taxonomy = parse_taxdump(taxdump)
+
+    bench = tmp_path / "bench_conflict"
+    gt = bench / "ground_truth"
+    gt.mkdir(parents=True)
+    (gt / "read_to_genome.tsv").write_text(
+        "read_id\tgenome_id\tambiguous\n"
+        "r1/1\tG1\tno\n"
+        "r1/2\tG2\tno\n",
+        encoding="utf-8",
+    )
+    (gt / "taxon_values.tsv").write_text(
+        "taxon\trank\tname\tgenome\n562\tspecies\tEscherichia coli\tG1\n573\tspecies\tKlebsiella pneumoniae\tG2\n",
+        encoding="utf-8",
+    )
+    read_kraken = tmp_path / "reads.kraken"
+    read_kraken.write_text("C\tr1/1\t562\t150\t562:50\nC\tr1/2\t562\t150\t562:50\n", encoding="utf-8")
+
+    with pytest.raises(ContractError, match="conflicting truth taxids"):
+        score_read_level_kraken2(bench, read_kraken_output=read_kraken, nodes_dmp=None, taxonomy=taxonomy)
+    with pytest.raises(ContractError, match="conflicting truth taxids"):
+        score_read_level_kraken2(bench, read_kraken_output=read_kraken, nodes_dmp=taxdump / "nodes.dmp", taxonomy=None)
+
+
+def test_score_read_level_kraken2_autodiscovery_and_custom_ranks(tmp_path: Path) -> None:
+    """#1374 N4 (M15, M18), N5 (M19) & N8: auto-discover reads/kraken2.output, kraken2/reads.kraken, reads/ground_truth/read_to_genome.tsv, reads/metadata.tsv, and non-default ranks."""
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    taxonomy = parse_taxdump(taxdump)
+
+    # Case A: reads/kraken2.output + reads/ground_truth/read_to_genome.tsv + custom rank ("family",)
+    bench_a = tmp_path / "bench_a"
+    (bench_a / "reads" / "ground_truth").mkdir(parents=True)
+    (bench_a / "ground_truth").mkdir(parents=True)
+    (bench_a / "ground_truth" / "taxon_values.tsv").write_text(
+        "taxon\trank\tname\tgenome\n562\tspecies\tEscherichia coli\tG1\n",
+        encoding="utf-8",
+    )
+    (bench_a / "reads" / "ground_truth" / "read_to_genome.tsv").write_text(
+        "read_id\tgenome_id\n"
+        "r1\tG1\n"
+        "r2\tG1\n",
+        encoding="utf-8",
+    )
+    (bench_a / "reads" / "kraken2.output").write_text(
+        "C\tr1\t573\t150\t573:40\n"  # different genus/species, SAME family (543)!
+        "U\tr2\t0\t150\t0:40\n",
+        encoding="utf-8",
+    )
+
+    res_a = score_read_level_kraken2(bench_a, taxonomy=taxonomy, ranks=("family",))
+    assert res_a is not None
+    assert res_a["kraken_output"] == str(bench_a / "reads" / "kraken2.output")
+    assert res_a["read_to_genome"] == str(bench_a / "reads" / "ground_truth" / "read_to_genome.tsv")
+    assert list(res_a["ranks"]) == ["family"]
+    fam = res_a["ranks"]["family"]
+    assert fam["total"] == 2
+    assert fam["tp"] == 1
+    assert fam["fp"] == 0
+    assert fam["fn"] == 1
+    assert fam["sensitivity"] == pytest.approx(0.5)
+    assert fam["ppv"] == pytest.approx(1.0)
+
+    # Case B: kraken2/reads.kraken + reads/metadata.tsv (N8)
+    bench_b = tmp_path / "bench_b"
+    (bench_b / "kraken2").mkdir(parents=True)
+    (bench_b / "reads").mkdir(parents=True)
+    (bench_b / "ground_truth").mkdir(parents=True)
+    (bench_b / "ground_truth" / "taxon_values.tsv").write_text(
+        "taxon\trank\tname\tgenome\n562\tspecies\tEscherichia coli\tG1\n",
+        encoding="utf-8",
+    )
+    (bench_b / "reads" / "metadata.tsv").write_text(
+        "read_id\tgenome_id\n"
+        "r1\tG1\n",
+        encoding="utf-8",
+    )
+    (bench_b / "kraken2" / "reads.kraken").write_text(
+        "C\tr1\t562\t150\t562:50\n",
+        encoding="utf-8",
+    )
+
+    res_b = score_read_level_kraken2(bench_b, nodes_dmp=taxdump / "nodes.dmp")
+    assert res_b is not None
+    assert res_b["kraken_output"] == str(bench_b / "kraken2" / "reads.kraken")
+    assert res_b["read_to_genome"] == str(bench_b / "reads" / "metadata.tsv")
+    assert res_b["ranks"]["species"]["tp"] == 1
+    assert res_b["ranks"]["species"]["total"] == 1
+
+
+def test_compare_synthetic_bench_forwards_read_level_arguments(tmp_path: Path) -> None:
+    """#1374 N2 (M09) & N5 (M19): compare_synthetic_bench forwards read_kraken_output, read_to_genome, genome_to_taxid, and read_binning_ranks."""
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    _, kraken_path = _write_kraken_for_bench("bubble_strain_2", tmp_path)
+
+    r2g = tmp_path / "custom_r2g.tsv"
+    r2g.write_text("read_id\tgenome_id\nr1\tG1\nr2\tG2\n", encoding="utf-8")
+    read_kraken = tmp_path / "custom_reads.kraken"
+    read_kraken.write_text("C\tr1\t562\t150\t562:50\nC\tr2\t562\t150\t562:50\n", encoding="utf-8")
+
+    report = compare_synthetic_bench(
+        "bubble_strain_2",
+        workdir=tmp_path / "work_synth",
+        kraken_output=kraken_path,
+        taxdump_dir=taxdump,
+        resolvers=("hard",),
+        colouring_sets=(("kraken2",),),
+        read_kraken_output=read_kraken,
+        read_to_genome=r2g,
+        genome_to_taxid={"G1": 562, "G2": 573},
+        read_binning_ranks=("family", "species"),
+    )
+    rb = report["read_binning_baseline"]
+    assert rb is not None
+    assert rb["kraken_output"] == str(read_kraken)
+    assert rb["read_to_genome"] == str(r2g)
+    assert list(rb["ranks"]) == ["family", "species"]
+    # Both G1 (562) and G2 (573) belong to family 543 -> 2/2 TP at family; 1/2 TP + 1/2 FP at species.
+    assert rb["ranks"]["family"]["tp"] == 2
+    assert rb["ranks"]["family"]["fp"] == 0
+    assert rb["ranks"]["species"]["tp"] == 1
+    assert rb["ranks"]["species"]["fp"] == 1
