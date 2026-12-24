@@ -126,6 +126,8 @@ python -m metamalevich --metametro-bench path/to/bench --colouring kraken2 --col
 
 Strong100 and the samovar10 bundles are prebuilt. They are not generators to copy into MetaMetro.
 
+Open exception (#325 / CAM1-83): `bench` and `pipeline` on `samovar10` (`bench.py`) still read `samovar10/kraken2/whole_contig.output` directly with `cpp/kraken_count`, build their own `taxon` palette, and ignore `--colouring` until migrated to MetaMetro ToCUMG layers and re-scored.
+
 ## Citations
 
 Add a `.bib` entry in `cite/` only for tools this package actually integrates. Do not invent papers.
