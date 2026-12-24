@@ -176,6 +176,7 @@ def test_load_truth_abundance_prefers_reads_manifest_and_records_source(tmp_path
     manifest = yaml.safe_load((out / "probability_sum" / "samovar10" / "metrics.yaml").read_text(encoding="utf-8"))
     assert manifest["truth_abundance_source"] == "samovar10/reads/simulation_manifest.tsv"
     assert manifest["truth_abundance_kind"] == "per_read_taxon_id"
+    assert manifest["metrics"]["jaccard"] == pytest.approx(0.5)
 
 
 def test_load_truth_abundance_counts_samovar10_genome_fastq_bases(tmp_path: Path) -> None:
@@ -239,3 +240,61 @@ def test_read_manifest_abundance_rejects_nan_and_inf_read_length() -> None:
     for bad in ("nan", "inf", "-inf"):
         with pytest.raises(ValueError, match="finite"):
             read_manifest_abundance([{"taxon_id": "562", "read_length": bad}], taxonomy)
+
+
+def test_abundance_scores_delegates_to_metametro_and_returns_jaccard(monkeypatch: pytest.MonkeyPatch) -> None:
+    """evaluate.abundance_scores delegates to metametro.bench.scoring.abundance_scores and preserves keys."""
+    import metametro.bench.scoring as mm_scoring
+    import metamalevich.evaluate as ev
+
+    predicted = {10: 0.6, 20: 0.4}
+    truth = {10: 3.0, 20: 1.0, 30: 1.0}
+    direct = mm_scoring.abundance_scores(predicted, truth)
+    got = abundance_scores(predicted, truth)
+    assert got == direct
+    assert set(got) >= {
+        "l1",
+        "bray_curtis",
+        "pearson",
+        "spearman",
+        "r2",
+        "presence_f1",
+        "presence_precision",
+        "presence_recall",
+        "jaccard",
+    }
+    assert got["jaccard"] == pytest.approx(2.0 / 3.0)
+
+    # Verify real delegation (monkeypatching the imported MetaMetro helper is observed).
+    calls: list[tuple[dict[int, float], dict[int, float], float]] = []
+
+    def _spy(pred, tru, *, minimum: float = 0.0):
+        calls.append((pred, tru, minimum))
+        return direct
+
+    monkeypatch.setattr(ev, "_metametro_abundance_scores", _spy)
+    assert abundance_scores(predicted, truth, minimum=0.05) == direct
+    assert calls == [(predicted, truth, 0.05)]
+
+
+def test_abundance_scores_jaccard_edge_cases() -> None:
+    """Jaccard handles empty profiles, exact match, disjoint sets, taxon 0, and minimum threshold."""
+    from metamalevich.evaluate import jaccard
+
+    # Empty profiles -> 0.0
+    assert abundance_scores({}, {})["jaccard"] == 0.0
+    assert jaccard({}, {}) == 0.0
+
+    # Exact taxon set match (ignoring unclassified taxon 0) -> 1.0
+    assert abundance_scores({0: 0.2, 10: 0.5, 20: 0.3}, {10: 0.1, 20: 0.9})["jaccard"] == pytest.approx(1.0)
+    assert jaccard({0: 0.2, 10: 0.5, 20: 0.3}, {10: 0.1, 20: 0.9}) == pytest.approx(1.0)
+
+    # Completely disjoint taxon sets -> 0.0
+    assert abundance_scores({10: 1.0}, {20: 1.0})["jaccard"] == 0.0
+
+    # Only unclassified mass -> 0.0
+    assert abundance_scores({0: 1.0}, {10: 1.0})["jaccard"] == 0.0
+
+    # Threshold ``minimum`` filters out trace taxa below or equal to the cutoff.
+    assert abundance_scores({10: 0.95, 20: 0.05}, {10: 1.0}, minimum=0.05)["jaccard"] == pytest.approx(1.0)
+    assert abundance_scores({10: 0.95, 20: 0.05}, {10: 1.0}, minimum=0.0)["jaccard"] == pytest.approx(0.5)

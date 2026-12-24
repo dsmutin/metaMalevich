@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-import math
+from metametro.bench.scoring import abundance_scores as _metametro_abundance_scores
+from metametro.bench.scoring import jaccard
 
 from metamalevich.resolve import argmax_taxon
 from metamalevich.taxonomy import Taxonomy, rank_key
@@ -13,49 +14,6 @@ SECOND_RANK = "S"
 DEFAULT_SOLVE_RANK = "species"
 SOLVE_RANKS = {"genus": "G", "species": "S", "family": "F"}
 SOLVE_RANK_CHOICES = (*SOLVE_RANKS, "deepest")
-
-
-def _l1(left: dict[int, float], right: dict[int, float]) -> float:
-    keys = set(left) | set(right)
-    return sum(abs(left.get(key, 0.0) - right.get(key, 0.0)) for key in keys)
-
-
-def _bray_curtis(left: dict[int, float], right: dict[int, float]) -> float:
-    keys = set(left) | set(right)
-    union = sum(left.get(key, 0.0) + right.get(key, 0.0) for key in keys)
-    if union <= 0:
-        return 0.0
-    shared = sum(min(left.get(key, 0.0), right.get(key, 0.0)) for key in keys)
-    return 1.0 - (2.0 * shared / union)
-
-
-def _pearson(xs: list[float], ys: list[float]) -> float | None:
-    n = len(xs)
-    if n < 2:
-        return None
-    mean_x = sum(xs) / n
-    mean_y = sum(ys) / n
-    num = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys))
-    den_x = math.sqrt(sum((x - mean_x) ** 2 for x in xs))
-    den_y = math.sqrt(sum((y - mean_y) ** 2 for y in ys))
-    if den_x == 0 or den_y == 0:
-        return None
-    return num / (den_x * den_y)
-
-
-def _rank(values: list[float]) -> list[float]:
-    order = sorted(range(len(values)), key=lambda index: values[index])
-    ranks = [0.0] * len(values)
-    start = 0
-    while start < len(order):
-        end = start
-        while end + 1 < len(order) and values[order[end + 1]] == values[order[start]]:
-            end += 1
-        average = (start + end) / 2.0 + 1.0
-        for index in order[start : end + 1]:
-            ranks[index] = average
-        start = end + 1
-    return ranks
 
 
 def classification_scores(
@@ -117,25 +75,21 @@ def classification_scores(
     }
 
 
-def abundance_scores(predicted: dict[int, float], truth: dict[int, float]) -> dict[str, float | None]:
-    """L1, Bray-Curtis, Pearson, and Spearman on relative abundances.
+def abundance_scores(
+    predicted: dict[int, float],
+    truth: dict[int, float],
+    *,
+    minimum: float = 0.0,
+) -> dict[str, float | None]:
+    """Unified profiling metrics delegated to ``metametro.bench.scoring.abundance_scores``.
 
     ``truth`` is rescaled to sum to 1. ``predicted`` is used as given, so an
     unclassified fraction that was left out of the taxon rows must already be
-    included (taxon 0) if it should affect L1.
+    included (taxon 0) if it should affect L1. Returns ``l1``, ``bray_curtis``,
+    ``pearson``, ``spearman``, ``r2``, ``presence_f1``, ``presence_precision``,
+    ``presence_recall``, and ``jaccard``.
     """
-    truth_sum = sum(truth.values())
-    truth_rel = {key: value / truth_sum for key, value in truth.items()} if truth_sum else {}
-    pred_rel = {key: float(value) for key, value in predicted.items() if value > 0}
-    keys = sorted(set(truth_rel) | set(pred_rel))
-    xs = [truth_rel.get(key, 0.0) for key in keys]
-    ys = [pred_rel.get(key, 0.0) for key in keys]
-    return {
-        "l1": _l1(pred_rel, truth_rel),
-        "bray_curtis": _bray_curtis(pred_rel, truth_rel),
-        "pearson": _pearson(xs, ys),
-        "spearman": _pearson(_rank(xs), _rank(ys)),
-    }
+    return _metametro_abundance_scores(predicted, truth, minimum=minimum)
 
 
 def neighbour_agreement(edges: list[dict], predicted: dict[str, dict[int, float]]) -> float | None:

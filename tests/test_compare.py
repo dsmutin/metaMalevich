@@ -260,6 +260,11 @@ def test_compare_bench_with_ncbi_gold_verifies_raw_baseline_metrics_and_signed_d
     assert f"| {hard_row['delta_vs_raw_kraken2']['genus_f1']:+.3f} |" in hard_line
     assert f"| {hard_row['delta_vs_raw_kraken2']['genus_profile_l1']:+.3f} |" in hard_line
     assert "invariant (max profile L1 diff: 0.000000" in md
+    assert "| Genus Jaccard |" in md
+    assert raw_row["metrics"]["genus_profile_jaccard"] == pytest.approx(1.0)
+    assert hard_row["metrics"]["genus_profile_jaccard"] is not None
+    assert hard_row["metrics"]["exact_profile_jaccard"] is not None
+    assert f"| {raw_row['metrics']['genus_profile_jaccard']:.3f} |" in raw_line
 
 
 def test_stability_detects_profile_and_metric_divergence_and_formats_divergent() -> None:

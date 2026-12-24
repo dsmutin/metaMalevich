@@ -27,7 +27,7 @@ requirements:
     - pyyaml 6.0.3
     - pandas 3.0.6
     - altair 6.2.2
-    - metametro 0.37.0
+    - metametro 0.38.0
     - gxx_linux-64 16.2.0
     - minimap2 2.31 h118bc1c_0
 
