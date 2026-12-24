@@ -1182,7 +1182,7 @@ def test_identity_match_is_null_without_a_canonical_identity(
 ) -> None:
     """A built bench for which MetaMetro pins no canonical identity gets identity_match null, not false.
 
-    Every in-process bench has a canonical identity in MetaMetro 0.30.8 and the
+    Every in-process bench has a canonical identity in MetaMetro 0.35.0 and the
     benches without one are external (no pin), so the lookup is stubbed here.
     """
     monkeypatch.setattr("metamalevich.solve._canonical_identity", lambda _bench: None)

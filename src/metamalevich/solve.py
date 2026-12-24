@@ -783,33 +783,16 @@ def _gold_metrics(
 
 
 def _colour_distributions(graph) -> dict[str, dict[int, float]]:
-    """Uniform mass on the kraken2 taxon ids MetaMetro left on each unitig.
+    """Normalized mass on the kraken2 taxon ids MetaMetro left on each unitig.
 
-    Only the ``kraken2`` namespace holds taxa; its colour value is the NCBI
-    taxon id. Cluster ids from other namespaces are not taxa.
+    Uses ``graph.color_weights`` (from MetaMetro's weighted Kraken2 colouring,
+    mapped through ``graph.mapping``) when present, and falls back to uniform
+    mass when a unitig carries unweighted colours. Only the ``kraken2``
+    namespace holds taxa; its colour value is the NCBI taxon id.
     """
-    taxon_of: dict[int, int] = {}
-    for row in graph.colors or []:
-        if str(row.get("namespace")) != TAXONOMIC_NAMESPACE:
-            continue
-        colour = str(row.get("color_id", "")).strip()
-        value = str(row.get("value", "")).strip()
-        if not value.isdigit():
-            raise ValueError(f"{TAXONOMIC_NAMESPACE} colour {colour} has a non-taxid value {value!r}")
-        taxon_of[int(colour)] = int(value)
-    distributions: dict[str, dict[int, float]] = {}
-    for unitig in graph.unitigs:
-        taxa: list[int] = []
-        for colour_id in unitig.color_ids:
-            taxon = taxon_of.get(int(colour_id))
-            if taxon is not None and taxon != 0 and taxon not in taxa:
-                taxa.append(taxon)
-        if not taxa:
-            distributions[unitig.unitig_id] = {}
-            continue
-        share = 1.0 / len(taxa)
-        distributions[unitig.unitig_id] = {taxon: share for taxon in taxa}
-    return distributions
+    from .tocumg import node_colour_distributions
+
+    return node_colour_distributions(graph, namespace=TAXONOMIC_NAMESPACE)
 
 
 def _phage_preflight(spec) -> list[str]:
