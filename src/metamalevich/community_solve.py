@@ -13,7 +13,8 @@ import importlib.util
 import os
 from pathlib import Path
 
-from metamalevich.solve import RESOLVER, SOLVE_COLOURINGS, _resolve_built
+from metamalevich.colourings_used import describe_colourings
+from metamalevich.solve import RESOLVER, SOLVE_COLOURINGS, _is_empty_layer_error, _resolve_built
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
 
 # Community contigs are short, so origin membership uses 21-mers rather than
@@ -303,17 +304,33 @@ def solve_community_work(
         "origin_k": origin_k,
         "gold_source": "simulated_genome_kmers",
     }
-    row.update(
-        _resolve_built(
-            destination,
-            applied,
-            taxonomy,
-            resolver,
-            destination / "solve",
-            rank,
-            colourings_used=list(made.colourings),
+    try:
+        row.update(
+            _resolve_built(
+                destination,
+                applied,
+                taxonomy,
+                resolver,
+                destination / "solve",
+                rank,
+                colourings_used=list(made.colourings),
+                colourings_requested=None if colourings is None else list(layers),
+            )
         )
-    )
+    except (ValueError, OSError, RuntimeError) as exc:
+        if not _is_empty_layer_error(exc):
+            raise
+        row.update(
+            {
+                "build_status": "error",
+                "solved": False,
+                "error": f"{work.name}: {exc}",
+                "colourings_used": describe_colourings(
+                    list(made.colourings),
+                    requested=None if colourings is None else list(layers),
+                ),
+            }
+        )
     if skipped:
         row["colourings_skipped"] = skipped
         row["colourings_skipped_reason"] = (
@@ -327,6 +344,7 @@ def solve_community_work(
         "rank": rank,
         "taxonomic_layer": "kraken2",
         "colourings": list(layers),
+        "colourings_used": list(row.get("colourings_used", [])),
         "benches": [row],
         "taxdump": taxonomy.version,
     }

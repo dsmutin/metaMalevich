@@ -123,6 +123,9 @@ def test_community_solve_uses_metametro_colourings_and_origin_gold(
     assert "kraken2" in row["namespaces"]
     assert "coverage" in row["namespaces"]
     assert "entropy" in row["namespaces"]
+    assert summary["colourings_used"] == row["colourings_used"]
+    assert [entry["name"] for entry in summary["colourings_used"]] == row["colourings"]
+    assert all(entry["status"] == "applied" for entry in summary["colourings_used"])
     assert "composition" in row["namespaces"]
     assert "taxon" not in row["namespaces"]
     assert row["gold_source"] == "simulated_genome_kmers"

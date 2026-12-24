@@ -8,6 +8,8 @@ not in the bundle, so edge ids here are new and are not joined to
 
 from __future__ import annotations
 
+from metamalevich.colourings_used import describe_taxon_palette
+
 import math
 
 import hashlib
@@ -866,7 +868,7 @@ def _write_hypothesis(
         "software_version": __version__,
         "graph_note": spec["graph_note"],
         "tocumg": tocumg,
-        "colourings_used": ["taxon"],
+        "colourings_used": describe_taxon_palette(n_colour_ids=tocumg.get("n_colours")),
         "metrics": metrics,
         "unclassified_reads": summary["unclassified_reads"],
     }

@@ -15,6 +15,7 @@ src/metamalevich/
   solve.py                   MetaMetro bench build + colouring + resolver + gold metrics
   community_solve.py         colour an existing community FASTG with MetaMetro and score origin-genome gold
   bridge.py, tocumg.py       MetaMetro CFA / CDBG / ToCUMG integration
+  colourings_used.py         colourings_used records (name, namespace, variant, parameters, source, status, colour ids)
   native.py                  on-demand C++ compilation (`cpp/kraken_count.cpp`, `cpp/kmer_knn.cpp`)
   taxonomy.py, tables.py     NCBI TAXDUMP / Kraken report parsing and TSV helpers
   evidence.py, aggregate.py  multi-label node evidence graph and aggregations

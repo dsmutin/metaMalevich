@@ -1136,18 +1136,32 @@ def test_a_colouring_outside_the_default_set_is_built_when_requested(
     assert "coverage" not in solve_benches(
         ["bubble_strain_2"], tmp_path / "default", kraken_output=bubble_kraken, taxdump=taxdump
     )["benches"][0]["colourings"]
-    assert row["colourings_used"] == ["kraken2", "coverage"]
+    assert [entry["name"] for entry in row["colourings_used"]] == ["kraken2", "coverage"]
     assert "coverage" in row["namespaces"]
     assert "colourings_skipped" not in row
-    assert summary["colourings_used"] == ["kraken2", "coverage"]
+    assert [entry["name"] for entry in summary["colourings_used"]] == ["kraken2", "coverage"]
     solved = work / "solve" / "bubble_strain_2"
-    assert json.loads((solved / "metrics.json").read_text(encoding="utf-8"))["colourings_used"] == [
-        "kraken2",
-        "coverage",
-    ]
+    assert [
+        entry["name"]
+        for entry in json.loads((solved / "metrics.json").read_text(encoding="utf-8"))["colourings_used"]
+    ] == ["kraken2", "coverage"]
     manifest = json.loads((solved / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["colourings_requested"] == ["kraken2", "coverage"]
-    assert manifest["colourings_used"] == ["kraken2", "coverage"]
+    assert [entry["name"] for entry in manifest["colourings_used"]] == ["kraken2", "coverage"]
+    for entry in manifest["colourings_used"]:
+        assert set(entry) == {
+            "name",
+            "namespace",
+            "variant",
+            "method",
+            "parameters",
+            "source",
+            "status",
+            "n_colour_ids",
+        }
+        assert entry["status"] == "applied"
+        assert entry["source"]["tool"] == "metametro"
+        assert entry["n_colour_ids"] > 0
 
 
 def test_default_solve_records_the_default_colourings_used(
@@ -1159,8 +1173,8 @@ def test_default_solve_records_the_default_colourings_used(
     summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
     row = summary["benches"][0]
     assert row["build_options"]["colourings"] is None
-    assert row["colourings_used"] == row["colourings"]
-    assert "kraken2" in row["colourings_used"]
+    assert [entry["name"] for entry in row["colourings_used"]] == row["colourings"]
+    assert "kraken2" in [entry["name"] for entry in row["colourings_used"]]
 
 
 def test_identity_match_is_null_without_a_canonical_identity(
@@ -1552,3 +1566,111 @@ def test_canonical_in_error_path_is_not_misclassified_as_gold_digest_failure(
     assert row["metrics"] is None
     assert row["solved"] is False
     assert row["metrics_reason"].startswith("no gold taxon labels on this bench: ")
+
+
+_USED_FIELDS = {"name", "namespace", "variant", "method", "parameters", "source", "status", "n_colour_ids"}
+
+
+def test_colourings_used_records_every_field_in_each_output(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+) -> None:
+    """#199: the row, the summary, metrics.json and manifest.json carry the same structured block."""
+    work = tmp_path / "work"
+    summary = solve_benches(
+        ["bubble_strain_2"], work, ("kraken2", "coverage"), kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    row = summary["benches"][0]
+    solved = work / "solve" / "bubble_strain_2"
+    metrics = json.loads((solved / "metrics.json").read_text(encoding="utf-8"))["colourings_used"]
+    manifest = json.loads((solved / "manifest.json").read_text(encoding="utf-8"))["colourings_used"]
+    assert row["colourings_used"] == metrics == manifest == summary["colourings_used"]
+    by_name = {entry["name"]: entry for entry in row["colourings_used"]}
+    assert by_name["coverage"]["namespace"] == "coverage"
+    assert by_name["coverage"]["variant"] == "coverage"
+    assert by_name["kraken2"]["method"] == "Kraken2 classification"
+    assert all(set(entry) == _USED_FIELDS for entry in row["colourings_used"])
+
+
+def test_two_variants_of_one_colouring_differ_in_colourings_used(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+     ) -> None:
+    """#199: a variant is a separate registered name, so two variants give different colourings_used."""
+    import importlib
+
+    from metametro.bench.colourings import register, registered_names, unregister
+
+    build_module = importlib.import_module("metametro.bench.build")
+
+    def variant(clusters: int):
+        def run(graph, ctx):
+            ctx.composition_n_clusters = clusters
+            from metametro.bench import colourings as registry
+
+            return registry._composition(graph, ctx)
+
+        return run
+
+    for name, clusters in (("composition_kmeans_k4", 4), ("composition_kmeans_k8", 8)):
+        if name not in registered_names():
+            register(name, variant(clusters), namespace="composition", auto=False)
+    used = {}
+    for name in ("composition_kmeans_k4", "composition_kmeans_k8"):
+        summary = solve_benches(
+            ["bubble_strain_2"],
+            tmp_path / name,
+            ("kraken2", name),
+            kraken_output=bubble_kraken,
+            taxdump=taxdump,
+        )
+        used[name] = summary["benches"][0]["colourings_used"]
+    assert used["composition_kmeans_k4"] != used["composition_kmeans_k8"]
+    again = solve_benches(
+        ["bubble_strain_2"],
+        tmp_path / "again",
+        ("kraken2", "composition_kmeans_k4"),
+        kraken_output=bubble_kraken,
+        taxdump=taxdump,
+    )["benches"][0]["colourings_used"]
+    assert again == used["composition_kmeans_k4"]
+
+
+def test_a_selected_colouring_that_writes_no_colours_is_an_error_row(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#199: a selected colouring that builds but leaves its layer empty fails that bench with a JSON summary."""
+    from metametro.bench.colourings import register, registered_names, unregister
+
+    if "review_copy" not in registered_names():
+        register("review_copy", lambda graph, ctx: graph, namespace="review_copy", auto=False)
+    code = main(
+        [
+            "solve",
+            "--bench",
+            "bubble_strain_2",
+            "--colouring",
+            "kraken2",
+            "--colouring",
+            "review_copy",
+            "--kraken-output",
+            str(bubble_kraken),
+            "--taxdump",
+            str(taxdump),
+            "--workdir",
+            str(tmp_path / "work"),
+        ]
+    )
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
+    row = summary["benches"][0]
+    assert code == 1
+    assert summary["ok"] is False
+    assert row["build_status"] == "error"
+    assert "review_copy" in row["error"]
+    assert "Traceback" not in captured.err
