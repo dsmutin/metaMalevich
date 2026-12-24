@@ -30,3 +30,14 @@ def test_readme_lists_every_cli_flag(capsys: pytest.CaptureFixture[str]) -> None
     assert "`-h`" in readme
     assert "run_pipeline" in readme
     assert "python -m metamalevich" in (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+def test_todo_bench_colouring_honesty() -> None:
+    """todo.md must not mark MetaMetro ToCUMG colouring done while bench.py runs kraken_counts."""
+    bench_src = (ROOT / "src/metamalevich/bench.py").read_text(encoding="utf-8")
+    todo_text = (ROOT / "todo.md").read_text(encoding="utf-8")
+    prefix = "Colourings come from MetaMetro ToCUMG namespaces (`--colouring`)"
+    matching = [line for line in todo_text.splitlines() if prefix in line]
+    assert len(matching) == 1
+    if "kraken_counts(" in bench_src:
+        assert matching[0].startswith("- [ ] "), matching[0]
+        assert "samovar10" in matching[0]
+        assert "cpp/kraken_count" in matching[0]
