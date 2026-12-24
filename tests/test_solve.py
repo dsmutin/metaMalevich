@@ -1084,13 +1084,13 @@ def test_build_options_record_the_execute_flag_used(tmp_path: Path, monkeypatch:
     assert "identity_match" not in row
 
 
-def test_a_colouring_outside_the_default_set_is_skipped_with_a_reason(
+def test_a_selected_colouring_that_cannot_run_is_an_error_row(
     tmp_path: Path,
     taxdump: Path,
     bubble_kraken: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """kaiju cannot run without its input, so the default build lacks it: not ok, exit 1, with a reason."""
+    """#199: --colouring builds the requested set, so kaiju without its input fails that bench with MetaMetro's reason."""
     code = main(
         [
             "solve",
@@ -1110,12 +1110,71 @@ def test_a_colouring_outside_the_default_set_is_skipped_with_a_reason(
     )
     summary = json.loads(capsys.readouterr().out)
     row = summary["benches"][0]
-    assert row["build_status"] == "built"
-    assert row["colourings_skipped"] == ["kaiju"]
-    assert "did not apply kaiju" in row["colourings_skipped_reason"]
-    assert "colourings=None" in row["colourings_skipped_reason"]
+    assert row["build_status"] == "error"
+    assert "kaiju" in row["error"]
     assert summary["ok"] is False
     assert code == 1
+
+
+def test_a_colouring_outside_the_default_set_is_built_when_requested(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+) -> None:
+    """#199: coverage is not in MetaMetro's default set, but --colouring kraken2 --colouring coverage builds it."""
+    work = tmp_path / "work"
+    summary = solve_benches(
+        ["bubble_strain_2"],
+        work,
+        ("kraken2", "coverage"),
+        kraken_output=bubble_kraken,
+        taxdump=taxdump,
+    )
+    row = summary["benches"][0]
+    assert row["build_status"] == "built"
+    assert row["build_options"]["colourings"] == ["kraken2", "coverage"]
+    assert "coverage" not in solve_benches(
+        ["bubble_strain_2"], tmp_path / "default", kraken_output=bubble_kraken, taxdump=taxdump
+    )["benches"][0]["colourings"]
+    assert [entry["name"] for entry in row["colourings_used"]] == ["kraken2", "coverage"]
+    assert "coverage" in row["namespaces"]
+    assert "colourings_skipped" not in row
+    assert [entry["name"] for entry in summary["colourings_used"]] == ["kraken2", "coverage"]
+    solved = work / "solve" / "bubble_strain_2"
+    assert [
+        entry["name"]
+        for entry in json.loads((solved / "metrics.json").read_text(encoding="utf-8"))["colourings_used"]
+    ] == ["kraken2", "coverage"]
+    manifest = json.loads((solved / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["colourings_requested"] == ["kraken2", "coverage"]
+    assert [entry["name"] for entry in manifest["colourings_used"]] == ["kraken2", "coverage"]
+    for entry in manifest["colourings_used"]:
+        assert set(entry) == {
+            "name",
+            "namespace",
+            "variant",
+            "method",
+            "parameters",
+            "source",
+            "status",
+            "n_colour_ids",
+        }
+        assert entry["status"] == "applied"
+        assert entry["source"]["tool"] == "metametro"
+        assert entry["n_colour_ids"] > 0
+
+
+def test_default_solve_records_the_default_colourings_used(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+) -> None:
+    """Without --colouring the build stays MetaMetro's default set and records it as colourings_used."""
+    summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
+    row = summary["benches"][0]
+    assert row["build_options"]["colourings"] is None
+    assert [entry["name"] for entry in row["colourings_used"]] == row["colourings"]
+    assert "kraken2" in [entry["name"] for entry in row["colourings_used"]]
 
 
 def test_identity_match_is_null_without_a_canonical_identity(
@@ -1507,3 +1566,208 @@ def test_canonical_in_error_path_is_not_misclassified_as_gold_digest_failure(
     assert row["metrics"] is None
     assert row["solved"] is False
     assert row["metrics_reason"].startswith("no gold taxon labels on this bench: ")
+
+
+_USED_FIELDS = {"name", "namespace", "variant", "method", "parameters", "source", "status", "n_colour_ids"}
+
+
+def test_colourings_used_records_every_field_in_each_output(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+) -> None:
+    """#199: the row, the summary, metrics.json and manifest.json carry the same structured block."""
+    work = tmp_path / "work"
+    summary = solve_benches(
+        ["bubble_strain_2"], work, ("kraken2", "coverage"), kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    row = summary["benches"][0]
+    solved = work / "solve" / "bubble_strain_2"
+    metrics = json.loads((solved / "metrics.json").read_text(encoding="utf-8"))["colourings_used"]
+    manifest = json.loads((solved / "manifest.json").read_text(encoding="utf-8"))["colourings_used"]
+    assert row["colourings_used"] == metrics == manifest == summary["colourings_used"]
+    by_name = {entry["name"]: entry for entry in row["colourings_used"]}
+    assert by_name["coverage"]["namespace"] == "coverage"
+    assert by_name["coverage"]["variant"] == "coverage"
+    assert by_name["kraken2"]["method"] == "Kraken2 classification"
+    assert all(set(entry) == _USED_FIELDS for entry in row["colourings_used"])
+
+
+def test_two_variants_of_one_colouring_differ_in_colourings_used(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+     ) -> None:
+    """#199: a variant is a separate registered name, so two variants give different colourings_used."""
+    import importlib
+
+    from metametro.bench.colourings import register, registered_names, unregister
+
+    build_module = importlib.import_module("metametro.bench.build")
+
+    def variant(clusters: int):
+        def run(graph, ctx):
+            ctx.composition_n_clusters = clusters
+            from metametro.bench import colourings as registry
+
+            return registry._composition(graph, ctx)
+
+        return run
+
+    for name, clusters in (("composition_kmeans_k4", 4), ("composition_kmeans_k8", 8)):
+        if name not in registered_names():
+            register(name, variant(clusters), namespace="composition", auto=False)
+    used = {}
+    for name in ("composition_kmeans_k4", "composition_kmeans_k8"):
+        summary = solve_benches(
+            ["bubble_strain_2"],
+            tmp_path / name,
+            ("kraken2", name),
+            kraken_output=bubble_kraken,
+            taxdump=taxdump,
+        )
+        used[name] = summary["benches"][0]["colourings_used"]
+    assert used["composition_kmeans_k4"] != used["composition_kmeans_k8"]
+    again = solve_benches(
+        ["bubble_strain_2"],
+        tmp_path / "again",
+        ("kraken2", "composition_kmeans_k4"),
+        kraken_output=bubble_kraken,
+        taxdump=taxdump,
+    )["benches"][0]["colourings_used"]
+    assert again == used["composition_kmeans_k4"]
+
+
+def test_a_selected_colouring_that_writes_no_colours_is_an_error_row(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#199: a selected colouring that builds but leaves its layer empty fails that bench with a JSON summary."""
+    from metametro.bench.colourings import register, registered_names, unregister
+
+    if "review_copy" not in registered_names():
+        register("review_copy", lambda graph, ctx: graph, namespace="review_copy", auto=False)
+    code = main(
+        [
+            "solve",
+            "--bench",
+            "bubble_strain_2",
+            "--colouring",
+            "kraken2",
+            "--colouring",
+            "review_copy",
+            "--kraken-output",
+            str(bubble_kraken),
+            "--taxdump",
+            str(taxdump),
+            "--workdir",
+            str(tmp_path / "work"),
+        ]
+    )
+    captured = capsys.readouterr()
+    summary = json.loads(captured.out)
+    row = summary["benches"][0]
+    assert code == 1
+    assert summary["ok"] is False
+    assert row["build_status"] == "error"
+    assert "review_copy" in row["error"]
+    assert "Traceback" not in captured.err
+    by_name = {entry["name"]: entry for entry in row["colourings_used"]}
+    assert by_name["review_copy"]["n_colour_ids"] == 0
+
+
+def test_default_solve_records_colouring_parameters_and_skipped_status(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#199: default solve records parameters and marks a skipped default colouring status=skipped."""
+    from metametro.bench import colourings as registry
+
+    summary = solve_benches(
+        ["bubble_strain_2"], tmp_path / "full", kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    by_name = {entry["name"]: entry for entry in summary["benches"][0]["colourings_used"]}
+    assert by_name["composition_kmeans"]["parameters"] == {
+        "composition_k": 4,
+        "composition_n_clusters": 8,
+        "composition_seed": 0,
+    }
+    assert by_name["decaying"]["parameters"] == {
+        "decay": 0.5,
+        "decay_iterations": 4,
+        "decay_threshold": 0.5,
+    }
+
+    import dataclasses
+
+    monkeypatch.setitem(
+        registry._REGISTRY,
+        "decaying",
+        dataclasses.replace(registry._REGISTRY["decaying"], available=lambda _g, _c: False),
+    )
+    skipped_summary = solve_benches(
+        ["bubble_strain_2"], tmp_path / "skipped", kraken_output=bubble_kraken, taxdump=taxdump
+    )
+    row = skipped_summary["benches"][0]
+    assert row["colourings_skipped"] == ["decaying"]
+    skipped_by_name = {entry["name"]: entry for entry in row["colourings_used"]}
+    assert skipped_by_name["decaying"]["status"] == "skipped"
+    assert skipped_by_name["decaying"]["n_colour_ids"] == 0
+
+
+def test_metametro_bench_reads_manifest_parameters_source_and_rejects_unknown(
+    tmp_path: Path,
+    bubble_kraken: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """#199: --metametro-bench reads parameters and source from manifest.yaml and validates --colouring."""
+    from metametro.bench.build import build
+
+    custom_dir = tmp_path / "custom"
+    default_dir = tmp_path / "default"
+    custom_bench = build(
+        "bubble_strain_2",
+        root=custom_dir,
+        kraken_output=bubble_kraken,
+        composition_k=3,
+        composition_n_clusters=3,
+    ).outdir
+    default_bench = build(
+        "bubble_strain_2",
+        root=default_dir,
+        kraken_output=bubble_kraken,
+        composition_k=4,
+        composition_n_clusters=8,
+    ).outdir
+
+    assert main(["--metametro-bench", str(custom_bench)]) == 0
+    custom_json = json.loads(capsys.readouterr().out)
+    custom_used = {entry["name"]: entry for entry in custom_json["colourings_used"]}
+    assert custom_used["composition_kmeans"]["parameters"] == {
+        "composition_k": 3,
+        "composition_n_clusters": 3,
+    }
+    assert custom_used["decaying"]["parameters"] is None
+    assert custom_used["composition_kmeans"]["source"]["tool"] == "metametro"
+    assert custom_used["composition_kmeans"]["source"]["version"] is not None
+
+    assert main(["--metametro-bench", str(default_bench)]) == 0
+    default_json = json.loads(capsys.readouterr().out)
+    assert custom_json["colourings_used"] != default_json["colourings_used"]
+
+    # Namespace token resolves to the colouring recorded in manifest.yaml.
+    assert main(["--metametro-bench", str(custom_bench), "--colouring", "composition"]) == 0
+    ns_json = json.loads(capsys.readouterr().out)
+    (comp_entry,) = ns_json["colourings_used"]
+    assert comp_entry["name"] == "composition_kmeans"
+    assert comp_entry["parameters"] == {"composition_k": 3, "composition_n_clusters": 3}
+
+    # Unknown name fails with exit 1 and a clear message, no traceback.
+    assert main(["--metametro-bench", str(custom_bench), "--colouring", "no_such_layer"]) == 1
+    captured = capsys.readouterr()
+    assert "unknown colouring or namespace" in captured.err
+    assert "Traceback" not in captured.err

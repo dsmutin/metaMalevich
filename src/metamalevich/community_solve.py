@@ -13,7 +13,8 @@ import importlib.util
 import os
 from pathlib import Path
 
-from metamalevich.solve import RESOLVER, SOLVE_COLOURINGS, _resolve_built
+from metamalevich.colourings_used import describe_colourings, load_bench_manifest
+from metamalevich.solve import RESOLVER, SOLVE_COLOURINGS, _is_empty_layer_error, _resolve_built
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
 
 # Community contigs are short, so origin membership uses 21-mers rather than
@@ -303,7 +304,41 @@ def solve_community_work(
         "origin_k": origin_k,
         "gold_source": "simulated_genome_kmers",
     }
-    row.update(_resolve_built(destination, applied, taxonomy, resolver, destination / "solve", rank))
+    try:
+        row.update(
+            _resolve_built(
+                destination,
+                applied,
+                taxonomy,
+                resolver,
+                destination / "solve",
+                rank,
+                colourings_used=list(made.colourings),
+                colourings_requested=list(layers),
+            )
+        )
+    except (ValueError, OSError, RuntimeError) as exc:
+        if not _is_empty_layer_error(exc):
+            raise
+        from metametro.bench import load_bench_cdbg
+
+        try:
+            full_colors = load_bench_cdbg(destination).colors
+        except Exception:
+            full_colors = None
+        row.update(
+            {
+                "build_status": "error",
+                "solved": False,
+                "error": f"{work.name}: {exc}",
+                "colourings_used": describe_colourings(
+                    list(made.colourings),
+                    requested=list(layers),
+                    colors=full_colors,
+                    manifest=load_bench_manifest(destination),
+                ),
+            }
+        )
     if skipped:
         row["colourings_skipped"] = skipped
         row["colourings_skipped_reason"] = (
@@ -317,6 +352,7 @@ def solve_community_work(
         "rank": rank,
         "taxonomic_layer": "kraken2",
         "colourings": list(layers),
+        "colourings_used": list(row.get("colourings_used", [])),
         "benches": [row],
         "taxdump": taxonomy.version,
     }

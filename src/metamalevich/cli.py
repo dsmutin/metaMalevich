@@ -50,7 +50,11 @@ def main(argv: list[str] | None = None) -> int:
         "--colouring",
         action="append",
         dest="colourings",
-        help="ToCUMG colouring or namespace to keep; repeat. Default: all layers on the bench",
+        help=(
+            "solve: MetaMetro colouring name to build; repeat. "
+            "metametro-bench mode: colouring or namespace to keep; repeat (default: all layers). "
+            "bench and pipeline ignore it: samovar10 uses only its own Kraken palette"
+        ),
     )
     parser.add_argument(
         "--bench",
@@ -115,8 +119,45 @@ def main(argv: list[str] | None = None) -> int:
     if args.metametro_bench is not None:
         from metamalevich.tocumg import load_selected
 
-        graph = load_selected(args.metametro_bench, args.colourings)
+        from metametro.bench import load_bench_cdbg
+        from metametro.bench.colourings import colouring_namespace, registered_names
+        from metametro.errors import ContractError
+
+        from metamalevich.colourings_used import (
+            describe_colourings,
+            load_bench_manifest,
+            resolve_bench_tokens,
+        )
+
+        bench_dir = Path(args.metametro_bench)
+        try:
+            full = load_bench_cdbg(bench_dir)
+            present = {str(row["namespace"]) for row in full.colors or []}
+            kept: list[str] = []
+            for token in args.colourings or []:
+                mapped = colouring_namespace(token)
+                namespace = mapped if mapped else token
+                if token not in registered_names() and namespace not in present:
+                    raise ValueError(
+                        f"unknown colouring or namespace {token!r} in {bench_dir}; "
+                        f"namespaces on the graph: {', '.join(sorted(present)) or '(none)'}"
+                    )
+                if namespace not in present:
+                    raise ValueError(
+                        f"colouring {token!r} leaves an empty layer: namespace {namespace!r} "
+                        f"has no colours in {bench_dir}"
+                    )
+                kept.append(namespace)
+            graph = load_selected(bench_dir, args.colourings)
+        except (ValueError, FileNotFoundError, ContractError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
         namespaces = sorted({row["namespace"] for row in graph.colors or []})
+        manifest = load_bench_manifest(bench_dir)
+        if args.colourings:
+            used_names = resolve_bench_tokens(args.colourings, manifest)
+        else:
+            used_names = [str(name) for name in (manifest or {}).get("colourings") or []] or namespaces
         summary = {
             "status": "ok",
             "ok": True,
@@ -125,6 +166,12 @@ def main(argv: list[str] | None = None) -> int:
             "n_links": len(graph.links),
             "namespaces": namespaces,
             "colourings": list(args.colourings or []),
+            "colourings_used": describe_colourings(
+                used_names,
+                colors=full.colors,
+                manifest=manifest,
+                assume_defaults=False,
+            ),
         }
         _emit(json.dumps(summary, indent=2), args.output)
         return 0
@@ -235,3 +282,5 @@ def _emit(text: str, output: str) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+

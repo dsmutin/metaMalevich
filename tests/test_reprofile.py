@@ -257,3 +257,38 @@ def test_write_hypothesis_records_unclassified_reads_in_metrics_yaml(tmp_path: P
     manifest = yaml.safe_load((tmp_path / "probability_sum" / "toy" / "metrics.yaml").read_text(encoding="utf-8"))
     assert manifest["unclassified_reads"] == pytest.approx(25.0)
     assert "from node_reads" in manifest["profiling_method"]
+
+
+def test_hypothesis_metrics_yaml_records_structured_colourings_used(tmp_path: Path) -> None:
+    """#199: hypothesis metrics.yaml records the taxon palette as a colourings_used record."""
+    import yaml
+    from metamalevich.bench import _write_hypothesis
+
+    from metamalevich.taxonomy import Taxon, Taxonomy
+
+    taxonomy = Taxonomy(
+        [Taxon(1, None, "R", "root", "t", "1"), Taxon(562, 1, "S", "Escherichia coli", "t", "1")],
+        source="t",
+        version="1",
+    )
+    _write_hypothesis(
+        dataset="toy",
+        spec={"report": "toy.report", "abundance": "toy.csv", "graph_note": "toy"},
+        hypothesis="probability_sum",
+        distributions={"n1": {562: 0.75}},
+        lengths={"n1": 100},
+        node_truth={"n1": 562},
+        truth_abundance={562: 1.0},
+        edges=[],
+        taxonomy=taxonomy,
+        tocumg={"n_nodes": 1, "n_edges": 0, "n_colours": 1},
+        benchmark=tmp_path,
+        report_path=tmp_path / "toy.report",
+    )
+    manifest = yaml.safe_load((tmp_path / "probability_sum" / "toy" / "metrics.yaml").read_text(encoding="utf-8"))
+    (entry,) = manifest["colourings_used"]
+    assert entry["name"] == "taxon"
+    assert entry["namespace"] == "taxon"
+    assert entry["source"]["tool"] == "metamalevich"
+    assert entry["status"] == "applied"
+    assert entry["n_colour_ids"] == 1

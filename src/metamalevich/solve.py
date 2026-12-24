@@ -27,6 +27,7 @@ from metamalevich.evaluate import (
 from metamalevich.genus_plurality import genus_plurality
 from metamalevich.resolve import argmax_taxon, resolve
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
+from metamalevich.colourings_used import describe_colourings, load_bench_manifest
 from metamalevich.tocumg import load_selected
 
 TAXONOMIC_COLOURING = "kraken2"
@@ -58,12 +59,13 @@ def solve_benches(
 ) -> dict:
     """Build each bench name and resolve the ones that have a ToCUMG.
 
-    MetaMetro builds every bench with its default colouring set
-    (``colourings=None``), so a default build can match
+    Without ``colourings``, MetaMetro builds every bench with its default
+    colouring set (``colourings=None``), so a default build can match
     ``canonical_identity``; each built row records ``identity_as_built`` and
-    ``identity_canonical``. ``colourings`` picks the layers loaded for the
-    resolver and defaults to ``kraken2``, composition k-means, and the
-    decaying neighbour signal. ``kraken2`` is the taxonomic layer and is
+    ``identity_canonical``. With ``colourings``, MetaMetro builds exactly that
+    set (#199). The resolver then loads the built layers among ``kraken2``,
+    composition k-means, and the decaying neighbour signal, or the requested
+    set. ``kraken2`` is the taxonomic layer and is
     required. The classifier paths go to MetaMetro ``build()`` unchanged, so
     one ``kraken_output`` serves every bench in the call. ``taxdump`` is an
     NCBI TAXDUMP directory (``nodes.dmp``, ``names.dmp``); it defaults to the
@@ -202,13 +204,16 @@ def solve_benches(
             except _PIN_ERRORS as exc:
                 rows.append(_error_row(name, spec.name, f"MetaMetro pinned TAXDUMP: {exc}"))
                 continue
-        # MetaMetro's default colouring set, so a default build can match its
-        # canonical identity; the requested layers are picked at load time.
+        # Without --colouring, MetaMetro's default colouring set, so a default
+        # build can match its canonical identity. With --colouring, MetaMetro
+        # builds exactly the requested set (#199), so a registered colouring
+        # outside the default set is built instead of skipped.
+        build_colourings = None if colourings is None else layers
         try:
             result = build(
                 name,
                 outdir=destination,
-                colourings=None,
+                colourings=build_colourings,
                 execute=run_execute,
                 **classifiers,
             )
@@ -221,7 +226,11 @@ def solve_benches(
             "build_status": result.status,
             "solved": False,
             "colourings": list(result.colourings),
-            "build_options": {"colourings": None, "execute": run_execute},
+            "build_options": {
+                "colourings": None if build_colourings is None else list(build_colourings),
+                "execute": run_execute,
+            },
+            "colourings_used": describe_colourings(list(result.colourings)),
             "identity_canonical": _canonical_identity(result.spec.name),
         }
         if result.status == "built":
@@ -244,16 +253,45 @@ def solve_benches(
                 raise ValueError(f"{name} was built without a TAXDUMP")
             applied = set(result.colourings)
             skipped = [layer for layer in layers if layer not in applied]
-            row.update(
-                _resolve_built(
-                    result.outdir,
-                    [layer for layer in layers if layer in applied],
-                    bench_taxonomy,
-                    resolver,
-                    root / "solve" / spec.name,
-                    rank,
+            try:
+                row.update(
+                    _resolve_built(
+                        result.outdir,
+                        [layer for layer in layers if layer in applied],
+                        bench_taxonomy,
+                        resolver,
+                        root / "solve" / spec.name,
+                        rank,
+                        colourings_used=list(result.colourings),
+                        colourings_requested=list(layers),
+                    )
                 )
-            )
+            except _BUILD_ERRORS as exc:
+                if not _is_empty_layer_error(exc):
+                    raise
+                # A built bench whose selected layer is empty or unreadable fails
+                # only its own row, with a JSON summary (#199).
+                from metametro.bench import load_bench_cdbg
+
+                try:
+                    full_colors = load_bench_cdbg(Path(result.outdir)).colors
+                except Exception:
+                    full_colors = None
+                row.update(
+                    {
+                        "build_status": "error",
+                        "solved": False,
+                        "error": f"{spec.name}: {exc}",
+                        "colourings_used": describe_colourings(
+                            list(result.colourings),
+                            requested=list(layers),
+                            colors=full_colors,
+                            manifest=load_bench_manifest(Path(result.outdir)),
+                        ),
+                    }
+                )
+                rows.append(row)
+                continue
             if skipped:
                 row["colourings_skipped"] = skipped
                 row["colourings_skipped_reason"] = (
@@ -309,6 +347,7 @@ def solve_benches(
         "rank": rank,
         "taxonomic_layer": TAXONOMIC_COLOURING,
         "colourings": list(layers),
+        "colourings_used": _merge_used(rows),
         "benches": rows,
     }
     if taxonomy is not None:
@@ -404,6 +443,8 @@ def _resolve_built(
     resolver: str,
     destination: Path,
     rank: str = DEFAULT_SOLVE_RANK,
+    colourings_used: Sequence[str] | None = None,
+    colourings_requested: Sequence[str] | None = None,
 ) -> dict:
     """Run ``resolver`` on the kraken2 taxa of one built ToCUMG and write its outputs."""
     graph = load_selected(outdir, colourings)
@@ -445,8 +486,39 @@ def _resolve_built(
     _write_profile(profile_path, profile, taxonomy, resolver)
     metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy, lengths, rank)
     metrics_path = destination / "metrics.json"
-    metrics_payload = {"resolver": resolver, "metrics": metrics, "metrics_reason": reason}
+    from metametro.bench import load_bench_cdbg
+
+    full_colors = load_bench_cdbg(Path(outdir)).colors
+    used = describe_colourings(
+        [str(name) for name in (colourings_used if colourings_used is not None else colourings)],
+        requested=colourings_requested,
+        colors=full_colors,
+        manifest=load_bench_manifest(Path(outdir)),
+    )
+    metrics_payload = {
+        "resolver": resolver,
+        "colourings_used": used,
+        "metrics": metrics,
+        "metrics_reason": reason,
+    }
     metrics_path.write_text(json.dumps(metrics_payload, indent=2) + "\n", encoding="utf-8")
+    run_manifest_path = destination / "manifest.json"
+    run_manifest_path.write_text(
+        json.dumps(
+            {
+                "tool": "metamalevich",
+                "bench_dir": str(outdir),
+                "resolver": resolver,
+                "rank": rank,
+                "colourings_requested": [str(name) for name in colourings],
+                "colourings_used": used,
+                "namespaces_loaded": namespaces,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     row = {
         "solved": metrics is not None,
         "n_unitigs": len(graph.unitigs),
@@ -457,6 +529,8 @@ def _resolve_built(
         "assignments": str(assignments_path),
         "profile": str(profile_path),
         "metrics_path": str(metrics_path),
+        "run_manifest": str(run_manifest_path),
+        "colourings_used": used,
         "profile_fractions": {str(taxon): fraction for taxon, fraction in profile.items()},
         "metrics": metrics,
     }
@@ -762,3 +836,22 @@ def _phage_preflight(spec) -> list[str]:
     except ContractError as exc:
         errors.extend(exc.errors)
     return errors
+
+
+def _merge_used(rows: Sequence[dict]) -> list[dict]:
+    """Union of the per-bench ``colourings_used`` blocks, first occurrence wins."""
+    merged: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        for entry in row.get("colourings_used", []) or []:
+            key = (str(entry.get("name")), str(entry.get("status")))
+            if key not in seen:
+                seen.add(key)
+                merged.append(entry)
+    return merged
+
+
+def _is_empty_layer_error(exc: BaseException) -> bool:
+    """MetaMetro refuses to filter on a colour namespace that has no rows."""
+    text = str(exc)
+    return "has no rows in the colour dictionary" in text
