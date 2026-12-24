@@ -78,10 +78,10 @@ def node_colour_distributions(graph: Cdbg, namespace: str = "kraken2") -> dict[s
         if taxon is None or taxon == 0 or not math.isfinite(weight) or weight <= 0.0:
             continue
         target_id = str(row.get("target_id", ""))
-        if target_id in unitig_ids:
-            uid, scale = target_id, 1.0
-        elif target_id in cfa_to_unitig:
+        if target_id in cfa_to_unitig:
             uid, scale = cfa_to_unitig[target_id]
+        elif target_id in unitig_ids:
+            uid, scale = target_id, 1.0
         else:
             continue
         bucket = raw_weights.setdefault(uid, {})
@@ -113,6 +113,9 @@ def edge_colour_distributions(graph: Cdbg, namespace: str = "kraken2") -> dict[s
     Reads positive ``target_type == "edge"`` rows from ``graph.color_weights``
     matched by ``link.link_id``, falling back to uniform mass across ``link.color_ids``
     in ``namespace`` when no weights are present.
+
+    Note: this is a helper for future edge-weighted resolution; ``solve``
+    currently assigns uniform unit weight (``1.0``) to graph edges.
     """
     taxon_of = _namespace_taxon_map(graph, namespace)
     link_ids = {link.link_id for link in graph.links}
