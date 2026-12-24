@@ -866,6 +866,7 @@ def _write_hypothesis(
         "software_version": __version__,
         "graph_note": spec["graph_note"],
         "tocumg": tocumg,
+        "colourings_used": ["taxon"],
         "metrics": metrics,
         "unclassified_reads": summary["unclassified_reads"],
     }

@@ -202,13 +202,16 @@ def solve_benches(
             except _PIN_ERRORS as exc:
                 rows.append(_error_row(name, spec.name, f"MetaMetro pinned TAXDUMP: {exc}"))
                 continue
-        # MetaMetro's default colouring set, so a default build can match its
-        # canonical identity; the requested layers are picked at load time.
+        # Without --colouring, MetaMetro's default colouring set, so a default
+        # build can match its canonical identity. With --colouring, MetaMetro
+        # builds exactly the requested set (#199), so a registered colouring
+        # outside the default set is built instead of skipped.
+        build_colourings = None if colourings is None else layers
         try:
             result = build(
                 name,
                 outdir=destination,
-                colourings=None,
+                colourings=build_colourings,
                 execute=run_execute,
                 **classifiers,
             )
@@ -221,7 +224,11 @@ def solve_benches(
             "build_status": result.status,
             "solved": False,
             "colourings": list(result.colourings),
-            "build_options": {"colourings": None, "execute": run_execute},
+            "build_options": {
+                "colourings": None if build_colourings is None else list(build_colourings),
+                "execute": run_execute,
+            },
+            "colourings_used": list(result.colourings),
             "identity_canonical": _canonical_identity(result.spec.name),
         }
         if result.status == "built":
@@ -252,6 +259,7 @@ def solve_benches(
                     resolver,
                     root / "solve" / spec.name,
                     rank,
+                    colourings_used=list(result.colourings),
                 )
             )
             if skipped:
@@ -309,6 +317,9 @@ def solve_benches(
         "rank": rank,
         "taxonomic_layer": TAXONOMIC_COLOURING,
         "colourings": list(layers),
+        "colourings_used": list(
+            dict.fromkeys(name for row in rows for name in row.get("colourings_used", []))
+        ),
         "benches": rows,
     }
     if taxonomy is not None:
@@ -404,6 +415,7 @@ def _resolve_built(
     resolver: str,
     destination: Path,
     rank: str = DEFAULT_SOLVE_RANK,
+    colourings_used: Sequence[str] | None = None,
 ) -> dict:
     """Run ``resolver`` on the kraken2 taxa of one built ToCUMG and write its outputs."""
     graph = load_selected(outdir, colourings)
@@ -445,8 +457,31 @@ def _resolve_built(
     _write_profile(profile_path, profile, taxonomy, resolver)
     metrics, reason = _gold_metrics(outdir, graph, resolved, taxonomy, lengths, rank)
     metrics_path = destination / "metrics.json"
-    metrics_payload = {"resolver": resolver, "metrics": metrics, "metrics_reason": reason}
+    used = [str(name) for name in (colourings_used if colourings_used is not None else colourings)]
+    metrics_payload = {
+        "resolver": resolver,
+        "colourings_used": used,
+        "metrics": metrics,
+        "metrics_reason": reason,
+    }
     metrics_path.write_text(json.dumps(metrics_payload, indent=2) + "\n", encoding="utf-8")
+    run_manifest_path = destination / "manifest.json"
+    run_manifest_path.write_text(
+        json.dumps(
+            {
+                "tool": "metamalevich",
+                "bench_dir": str(outdir),
+                "resolver": resolver,
+                "rank": rank,
+                "colourings_requested": [str(name) for name in colourings],
+                "colourings_used": used,
+                "namespaces_loaded": namespaces,
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
     row = {
         "solved": metrics is not None,
         "n_unitigs": len(graph.unitigs),
@@ -457,6 +492,8 @@ def _resolve_built(
         "assignments": str(assignments_path),
         "profile": str(profile_path),
         "metrics_path": str(metrics_path),
+        "run_manifest": str(run_manifest_path),
+        "colourings_used": used,
         "profile_fractions": {str(taxon): fraction for taxon, fraction in profile.items()},
         "metrics": metrics,
     }

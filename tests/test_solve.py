@@ -1084,13 +1084,13 @@ def test_build_options_record_the_execute_flag_used(tmp_path: Path, monkeypatch:
     assert "identity_match" not in row
 
 
-def test_a_colouring_outside_the_default_set_is_skipped_with_a_reason(
+def test_a_selected_colouring_that_cannot_run_is_an_error_row(
     tmp_path: Path,
     taxdump: Path,
     bubble_kraken: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """kaiju cannot run without its input, so the default build lacks it: not ok, exit 1, with a reason."""
+    """#199: --colouring builds the requested set, so kaiju without its input fails that bench with MetaMetro's reason."""
     code = main(
         [
             "solve",
@@ -1110,12 +1110,57 @@ def test_a_colouring_outside_the_default_set_is_skipped_with_a_reason(
     )
     summary = json.loads(capsys.readouterr().out)
     row = summary["benches"][0]
-    assert row["build_status"] == "built"
-    assert row["colourings_skipped"] == ["kaiju"]
-    assert "did not apply kaiju" in row["colourings_skipped_reason"]
-    assert "colourings=None" in row["colourings_skipped_reason"]
+    assert row["build_status"] == "error"
+    assert "kaiju" in row["error"]
     assert summary["ok"] is False
     assert code == 1
+
+
+def test_a_colouring_outside_the_default_set_is_built_when_requested(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+) -> None:
+    """#199: coverage is not in MetaMetro's default set, but --colouring kraken2 --colouring coverage builds it."""
+    work = tmp_path / "work"
+    summary = solve_benches(
+        ["bubble_strain_2"],
+        work,
+        ("kraken2", "coverage"),
+        kraken_output=bubble_kraken,
+        taxdump=taxdump,
+    )
+    row = summary["benches"][0]
+    assert row["build_status"] == "built"
+    assert row["build_options"]["colourings"] == ["kraken2", "coverage"]
+    assert "coverage" not in solve_benches(
+        ["bubble_strain_2"], tmp_path / "default", kraken_output=bubble_kraken, taxdump=taxdump
+    )["benches"][0]["colourings"]
+    assert row["colourings_used"] == ["kraken2", "coverage"]
+    assert "coverage" in row["namespaces"]
+    assert "colourings_skipped" not in row
+    assert summary["colourings_used"] == ["kraken2", "coverage"]
+    solved = work / "solve" / "bubble_strain_2"
+    assert json.loads((solved / "metrics.json").read_text(encoding="utf-8"))["colourings_used"] == [
+        "kraken2",
+        "coverage",
+    ]
+    manifest = json.loads((solved / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["colourings_requested"] == ["kraken2", "coverage"]
+    assert manifest["colourings_used"] == ["kraken2", "coverage"]
+
+
+def test_default_solve_records_the_default_colourings_used(
+    tmp_path: Path,
+    taxdump: Path,
+    bubble_kraken: Path,
+) -> None:
+    """Without --colouring the build stays MetaMetro's default set and records it as colourings_used."""
+    summary = solve_benches(["bubble_strain_2"], tmp_path / "work", kraken_output=bubble_kraken, taxdump=taxdump)
+    row = summary["benches"][0]
+    assert row["build_options"]["colourings"] is None
+    assert row["colourings_used"] == row["colourings"]
+    assert "kraken2" in row["colourings_used"]
 
 
 def test_identity_match_is_null_without_a_canonical_identity(

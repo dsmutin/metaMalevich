@@ -303,7 +303,17 @@ def solve_community_work(
         "origin_k": origin_k,
         "gold_source": "simulated_genome_kmers",
     }
-    row.update(_resolve_built(destination, applied, taxonomy, resolver, destination / "solve", rank))
+    row.update(
+        _resolve_built(
+            destination,
+            applied,
+            taxonomy,
+            resolver,
+            destination / "solve",
+            rank,
+            colourings_used=list(made.colourings),
+        )
+    )
     if skipped:
         row["colourings_skipped"] = skipped
         row["colourings_skipped_reason"] = (
