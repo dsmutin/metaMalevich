@@ -778,6 +778,7 @@ def _gold_metrics(
             "f1": scores.get("f1"),
             "l1": exact_abundance["l1"],
             "bray_curtis": exact_abundance["bray_curtis"],
+            "jaccard": exact_abundance["jaccard"],
         },
     }, None
 

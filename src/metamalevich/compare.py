@@ -297,6 +297,8 @@ def _extract_flat_metrics(metrics: dict | None) -> dict[str, float | int | None]
             "unresolved": None,
             "genus_profile_l1": None,
             "exact_profile_l1": None,
+            "genus_profile_jaccard": None,
+            "exact_profile_jaccard": None,
         }
     species = metrics.get("species") or {}
     genus = metrics.get("genus") or {}
@@ -316,6 +318,8 @@ def _extract_flat_metrics(metrics: dict | None) -> dict[str, float | int | None]
         "unresolved": unresolved.get("hits"),
         "genus_profile_l1": profile_genus.get("l1"),
         "exact_profile_l1": exact.get("l1"),
+        "genus_profile_jaccard": profile_genus.get("jaccard"),
+        "exact_profile_jaccard": exact.get("jaccard"),
     }
 
 
@@ -346,6 +350,8 @@ def _compute_deltas(
         "unresolved": _delta(metrics["unresolved"], baseline["unresolved"]),
         "genus_profile_l1": _delta(metrics["genus_profile_l1"], baseline["genus_profile_l1"]),
         "exact_profile_l1": _delta(metrics["exact_profile_l1"], baseline["exact_profile_l1"]),
+        "genus_profile_jaccard": _delta(metrics.get("genus_profile_jaccard"), baseline.get("genus_profile_jaccard")),
+        "exact_profile_jaccard": _delta(metrics.get("exact_profile_jaccard"), baseline.get("exact_profile_jaccard")),
     }
 
 
@@ -580,8 +586,8 @@ def _fmt(val: float | int | None, *, digits: int = 3, signed: bool = False) -> s
 def format_markdown_table(report: dict) -> str:
     """Render a comparison report as a Markdown table plus colouring-set invariance summary."""
     lines = [
-        "| Colourings | Resolver | Species hits | Species F1 | Genus hits | Genus F1 | Δ Genus F1 | Family hits | Deepest recall | Unresolved | Genus L1 | Δ Genus L1 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Colourings | Resolver | Species hits | Species F1 | Genus hits | Genus F1 | Δ Genus F1 | Family hits | Deepest recall | Unresolved | Genus L1 | Δ Genus L1 | Genus Jaccard |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in report["rows"]:
         m = row["metrics"]
@@ -594,7 +600,8 @@ def format_markdown_table(report: dict) -> str:
             f"{'—' if is_base else _fmt(d['genus_f1'], signed=True)} | "
             f"{_fmt(m['family_hits'])} | {_fmt(m['deepest_recall'])} | "
             f"{_fmt(m['unresolved'])} | {_fmt(m['genus_profile_l1'])} | "
-            f"{'—' if is_base else _fmt(d['genus_profile_l1'], signed=True)} |"
+            f"{'—' if is_base else _fmt(d['genus_profile_l1'], signed=True)} | "
+            f"{_fmt(m.get('genus_profile_jaccard'))} |"
         )
     items = list(report["stability"].values())
     stable_all = all(item["stable"] for item in items)
