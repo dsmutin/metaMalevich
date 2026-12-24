@@ -8,9 +8,14 @@ import pytest
 
 from metamalevich.compare import (
     DEFAULT_COMPARE_RESOLVERS,
+    RAW_KRAKEN2_LABEL,
+    _delta,
+    _profile_l1,
     compare_bench_against_kraken2,
     compare_synthetic_bench,
+    compute_colouring_stability,
     format_markdown_table,
+    parse_raw_kraken2_calls,
 )
 from metamalevich.taxonomy import parse_taxdump
 
@@ -20,8 +25,6 @@ pytestmark = pytest.mark.mandatory
 def _write_mini_taxdump(root: Path) -> Path:
     """Write a minimal valid NCBI TAXDUMP with two species under one genus + one separate genus."""
     root.mkdir(parents=True, exist_ok=True)
-    # 1 (no rank) -> 2 (superkingdom) -> 543 (family) -> 561 (genus) -> 562, 564 (species)
-    #                                                 -> 570 (genus) -> 573 (species)
     (root / "nodes.dmp").write_text(
         "\n".join(
             [
@@ -69,7 +72,8 @@ def _write_kraken_for_bench(bench_name: str, tmp_path: Path) -> tuple[Path, Path
     assert len(node_ids) >= 3
 
     lines = []
-    # Label first node with 562, second with 564 (same genus 561), third unclassified, rest 573.
+    # Column 3 (classified call) intentionally differs from the minimum hitlist taxid on
+    # idx == 1 (564 vs min 562) and idx >= 3 (573 vs min 562), so raw_kraken2 != unweighted hard.
     for idx, nid in enumerate(node_ids):
         length = lengths[nid]
         if idx == 0:
@@ -86,54 +90,86 @@ def _write_kraken_for_bench(bench_name: str, tmp_path: Path) -> tuple[Path, Path
     return probe.outdir, kraken_path
 
 
-def test_compare_synthetic_bench_runs_end_to_end_without_external_db(tmp_path: Path) -> None:
-    """compare_synthetic_bench runs hard baseline vs graph resolvers across colouring sets."""
+def test_delta_and_profile_l1_and_parse_raw_kraken2_calls(tmp_path: Path) -> None:
+    """Direct unit checks on _delta sign, _profile_l1 symmetry, and raw Kraken 2 parsing."""
+    assert _delta(5, 8) == -3
+    assert _delta(8, 5) == 3
+    assert _delta(0.25, 0.75) == pytest.approx(-0.5)
+    assert _delta(0.75, 0.25) == pytest.approx(0.5)
+    assert _delta(None, 1.0) is None
+    assert _delta(1.0, None) is None
+
+    # Symmetric keys present only in left or only in right, with opposite-sign diffs.
+    assert _profile_l1({"562": 0.7, "573": 0.2}, {"562": 0.3, "564": 0.5}) == pytest.approx(1.1)
+    assert _profile_l1({"562": 0.2}, {"562": 0.8}) == pytest.approx(0.6)
+
+    kr = tmp_path / "sample.kraken"
+    kr.write_text(
+        "C\tn1\t562\t100\t562:50 564:10\n"
+        "U\tn2\t0\t80\t0:10\n"
+        "C\tn3\t573\t90\t573:40 562:5\n",
+        encoding="utf-8",
+    )
+    assert parse_raw_kraken2_calls(kr) == {"n1": 562, "n2": 0, "n3": 573}
+
+
+def test_compare_synthetic_bench_bubble_strain_2_without_ncbi_gold(tmp_path: Path) -> None:
+    """compare_synthetic_bench uses default colouring sets and marks non-NCBI gold as unsolved."""
     taxdump = _write_mini_taxdump(tmp_path / "taxdump")
     _, kraken_path = _write_kraken_for_bench("bubble_strain_2", tmp_path)
 
+    # Call with default colouring_sets to ensure both sets are run by default.
     report = compare_synthetic_bench(
         "bubble_strain_2",
         workdir=tmp_path / "work",
         kraken_output=kraken_path,
         taxdump_dir=taxdump,
         resolvers=DEFAULT_COMPARE_RESOLVERS,
-        colouring_sets=(
-            ("kraken2",),
-            ("kraken2", "composition_kmeans", "decaying"),
-        ),
     )
 
     assert report["bench_name"] == "bubble_strain_2"
-    assert report["baseline_resolver"] == "hard"
-    assert len(report["rows"]) == len(DEFAULT_COMPARE_RESOLVERS) * 2
+    assert report["baseline_resolver"] == RAW_KRAKEN2_LABEL
+    assert report["colouring_sets"] == [["kraken2"], ["kraken2", "composition_kmeans", "decaying"]]
+    # 1 raw_kraken2 baseline row + 5 resolvers * 2 colouring sets = 11 rows.
+    assert len(report["rows"]) == 1 + len(DEFAULT_COMPARE_RESOLVERS) * 2
 
-    # Every row records colourings_used and valid profile fractions summing to <= 1.0.
-    for row in report["rows"]:
-        assert row["colourings_used"]
-        assert row["n_unitigs"] >= 3
-        assert row["n_coloured_unitigs"] >= 2
-        total_frac = sum(row["profile_fractions"].values())
-        assert 0.0 < total_frac <= 1.0 + 1e-9
+    raw_row = report["rows"][0]
+    assert raw_row["resolver"] == RAW_KRAKEN2_LABEL
+    assert raw_row["is_baseline"] is True
+    # bubble_strain_2 gold uses bench names (taxon_1/taxon_2), not NCBI taxids -> solved is False.
+    assert raw_row["solved"] is False
+    assert raw_row["metrics"]["genus_f1"] is None
 
-    # Colouring-set stability must be reported for every resolver.
+    # Verify each colouring set actually passed its own namespaces through _resolve_built.
+    set0_hard = next(r for r in report["rows"] if r["resolver"] == "hard" and r["colouring_set_label"] == "kraken2")
+    set1_hard = next(
+        r
+        for r in report["rows"]
+        if r["resolver"] == "hard" and r["colouring_set_label"] == "kraken2+composition_kmeans+decaying"
+    )
+    assert [c["name"] for c in set0_hard["colourings_used"]] == ["kraken2"]
+    assert {c["name"] for c in set1_hard["colourings_used"]} == {"kraken2", "composition_kmeans", "decaying"}
+    assert set0_hard["solved"] is False
+
+    # Raw Kraken 2 (col 3) differs from unweighted hit-list hard on bubble_strain_2.
+    assert _profile_l1(raw_row["profile_fractions"], set0_hard["profile_fractions"]) > 0.1
+
     for resolver in DEFAULT_COMPARE_RESOLVERS:
         st = report["stability"][resolver]
         assert st["n_colouring_sets"] == 2
+        assert st["all_solved"] is False
         assert st["stable"] is True
         assert st["max_profile_l1_diff"] == pytest.approx(0.0, abs=1e-9)
 
     md = format_markdown_table(report)
-    assert "| Colourings | Resolver |" in md
-    assert "`hard`" in md
-    assert "`genus_plurality`" in md
-    assert "`kraken2+composition_kmeans+decaying`" in md
-    assert "stable (max profile L1 diff: 0.000000)" in md
+    assert "`raw_kraken2`" in md
+    assert "no NCBI gold metrics evaluated" in md
 
 
-def test_compare_bench_with_ncbi_gold_computes_real_metrics_and_deltas(
+def test_compare_bench_with_ncbi_gold_verifies_raw_baseline_metrics_and_signed_deltas(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When a bench has numeric NCBI gold labels, metrics and deltas vs hard are computed."""
+    """With numeric NCBI gold, raw_kraken2 beats unweighted hard and all signed deltas are verified."""
     from metametro.bench import ground_truth, registry
     from metametro.bench.build import build
     from metametro.formats.cfa.io import load_cfa
@@ -152,7 +188,7 @@ def test_compare_bench_with_ncbi_gold_computes_real_metrics_and_deltas(
     cfa = load_cfa(built.outdir / "cfa")
     gt_dir = built.outdir / "ground_truth"
     gt_dir.mkdir(exist_ok=True)
-    # Assign valid NCBI species taxids as ground truth: first 3 nodes -> 562, remaining -> 573.
+    # Gold matches column-3 Kraken 2 on most nodes: idx < 3 -> 562, idx >= 3 -> 573.
     gt_rows = ["node_id\ttaxon"]
     for idx, row in enumerate(cfa.nodes):
         tid = "562" if idx < 3 else "573"
@@ -173,48 +209,164 @@ def test_compare_bench_with_ncbi_gold_computes_real_metrics_and_deltas(
     report = compare_bench_against_kraken2(
         built.outdir,
         taxonomy,
+        kraken_output=kraken_path,
         workdir=tmp_path / "cmp_sr2",
-        resolvers=("hard", "genus_plurality", "gated_neighbour"),
+        resolvers=DEFAULT_COMPARE_RESOLVERS,
         colouring_sets=(("kraken2",), ("kraken2", "composition_kmeans", "decaying")),
     )
 
-    hard_row = next(r for r in report["rows"] if r["resolver"] == "hard" and r["colouring_set_label"] == "kraken2")
-    gp_row = next(r for r in report["rows"] if r["resolver"] == "genus_plurality" and r["colouring_set_label"] == "kraken2")
+    raw_row = report["rows"][0]
+    assert raw_row["resolver"] == RAW_KRAKEN2_LABEL
+    assert raw_row["is_baseline"] is True
+    assert raw_row["solved"] is True
 
-    assert hard_row["solved"] is True
-    assert hard_row["metrics"]["labelled"] == hard_row["n_unitigs"]
-    assert hard_row["metrics"]["labelled"] > 0
-    assert hard_row["metrics"]["unresolved"] is not None
-    assert hard_row["metrics"]["genus_hits"] > 0
-    assert hard_row["metrics"]["species_hits"] > 0
-    assert hard_row["delta_vs_hard"]["genus_f1"] == pytest.approx(0.0, abs=1e-9)
-    assert hard_row["delta_vs_hard"]["genus_profile_l1"] == pytest.approx(0.0, abs=1e-9)
+    by_res = {
+        r["resolver"]: r
+        for r in report["rows"]
+        if r["colouring_set_label"] == "kraken2"
+    }
+    hard_row = by_res["hard"]
+    gp_row = by_res["genus_plurality"]
+    gn_row = by_res["gated_neighbour"]
+    pc_row = by_res["path_consensus"]
 
-    assert gp_row["solved"] is True
-    assert gp_row["metrics"]["genus_profile_l1"] is not None
-    expected_l1_delta = gp_row["metrics"]["genus_profile_l1"] - hard_row["metrics"]["genus_profile_l1"]
-    assert gp_row["delta_vs_hard"]["genus_profile_l1"] == pytest.approx(expected_l1_delta, abs=1e-9)
+    # Raw Kraken 2 (col 3) outperforms unweighted hit-list hard on species_hits and genus_profile_l1.
+    assert raw_row["metrics"]["labelled"] == raw_row["n_unitigs"]
+    assert raw_row["metrics"]["species_hits"] > hard_row["metrics"]["species_hits"]
+    assert raw_row["metrics"]["genus_hits"] >= raw_row["metrics"]["species_hits"]
+    assert raw_row["metrics"]["genus_f1"] > hard_row["metrics"]["genus_f1"]
+    assert raw_row["metrics"]["genus_profile_l1"] < hard_row["metrics"]["genus_profile_l1"]
 
+    # Verify exact signed deltas (value - raw_baseline) on every resolver with non-zero diffs.
+    for row in (hard_row, gp_row, gn_row, pc_row):
+        assert row["solved"] is True
+        for key in ("species_hits", "species_f1", "genus_hits", "genus_f1", "genus_profile_l1", "unresolved"):
+            expected = row["metrics"][key] - raw_row["metrics"][key]
+            assert row["delta_vs_raw_kraken2"][key] == pytest.approx(expected, abs=1e-9)
+
+    # Specifically assert non-zero negative genus_f1 delta and non-zero positive genus_profile_l1 delta.
+    assert hard_row["delta_vs_raw_kraken2"]["species_hits"] < 0
+    assert hard_row["delta_vs_raw_kraken2"]["genus_f1"] < -0.05
+    assert hard_row["delta_vs_raw_kraken2"]["genus_profile_l1"] > 0.1
+    assert gn_row["delta_vs_raw_kraken2"]["genus_profile_l1"] != hard_row["delta_vs_raw_kraken2"]["genus_profile_l1"]
+    assert pc_row["delta_vs_raw_kraken2"]["genus_profile_l1"] != hard_row["delta_vs_raw_kraken2"]["genus_profile_l1"]
+
+    # Check Markdown table: baseline row uses em-dash for deltas, non-baseline rows show explicit +/- signs.
     md = format_markdown_table(report)
-    assert f"| {hard_row['metrics']['unresolved']} |" in md
+    raw_line = next(line for line in md.splitlines() if line.startswith("| `raw_kraken2` |"))
+    hard_line = next(line for line in md.splitlines() if line.startswith("| `kraken2` | `hard` |"))
+    assert raw_line.count("| — |") == 2
+    assert f"| {hard_row['delta_vs_raw_kraken2']['genus_f1']:+.3f} |" in hard_line
+    assert f"| {hard_row['delta_vs_raw_kraken2']['genus_profile_l1']:+.3f} |" in hard_line
+    assert "invariant (max profile L1 diff: 0.000000" in md
+
+
+def test_stability_detects_profile_and_metric_divergence_and_formats_divergent() -> None:
+    """compute_colouring_stability compares against set 0 and detects profile or metric divergence."""
+    base_metrics = {
+        "labelled": 10,
+        "species_hits": 8,
+        "species_f1": 0.8,
+        "genus_hits": 9,
+        "genus_f1": 0.9,
+        "family_hits": 10,
+        "deepest_recall": 0.9,
+        "unresolved": 1,
+        "genus_profile_l1": 0.1,
+        "exact_profile_l1": 0.2,
+    }
+    # 3 sets where set 0 differs from sets 1 & 2 (sets 1 & 2 match each other) -> must detect divergence.
+    rows = [
+        {
+            "colouring_set_label": "raw_kraken2",
+            "resolver": "raw_kraken2",
+            "is_baseline": True,
+            "solved": True,
+            "profile_fractions": {"562": 1.0},
+            "metrics": base_metrics,
+            "delta_vs_raw_kraken2": {k: 0 for k in base_metrics},
+        },
+        {
+            "colouring_set_label": "set_a",
+            "resolver": "hard",
+            "is_baseline": False,
+            "solved": True,
+            "profile_fractions": {"562": 0.8, "573": 0.2},
+            "metrics": base_metrics,
+            "delta_vs_raw_kraken2": {k: 0 for k in base_metrics},
+        },
+        {
+            "colouring_set_label": "set_b",
+            "resolver": "hard",
+            "is_baseline": False,
+            "solved": True,
+            "profile_fractions": {"562": 0.5, "573": 0.5},
+            "metrics": base_metrics,
+            "delta_vs_raw_kraken2": {k: 0 for k in base_metrics},
+        },
+        {
+            "colouring_set_label": "set_c",
+            "resolver": "hard",
+            "is_baseline": False,
+            "solved": True,
+            "profile_fractions": {"562": 0.5, "573": 0.5},
+            "metrics": base_metrics,
+            "delta_vs_raw_kraken2": {k: 0 for k in base_metrics},
+        },
+    ]
+    st = compute_colouring_stability(rows, ("hard",))
+    assert st["hard"]["stable"] is False
+    assert st["hard"]["max_profile_l1_diff"] == pytest.approx(0.6)
+
+    md = format_markdown_table(
+        {
+            "rows": rows,
+            "colouring_sets": [["a"], ["b"], ["c"]],
+            "stability": st,
+        }
+    )
+    assert "divergent (max profile L1 diff: 0.600000" in md
+
+    # Identical profiles but differing metrics must also mark stable=False.
+    alt_metrics = dict(base_metrics, genus_f1=0.5)
+    metric_diff_rows = [
+        dict(rows[1], profile_fractions={"562": 1.0}, metrics=base_metrics),
+        dict(rows[2], profile_fractions={"562": 1.0}, metrics=alt_metrics),
+    ]
+    st_m = compute_colouring_stability(metric_diff_rows, ("hard",))
+    assert st_m["hard"]["max_profile_l1_diff"] == pytest.approx(0.0)
+    assert st_m["hard"]["stable"] is False
 
 
 def test_compare_validation_errors(tmp_path: Path) -> None:
-    """compare_bench_against_kraken2 rejects invalid resolvers and missing kraken2 colouring."""
+    """compare_bench_against_kraken2 validates resolvers, colouring_sets, and kraken_output."""
     taxdump = _write_mini_taxdump(tmp_path / "taxdump")
     taxonomy = parse_taxdump(taxdump)
+    dummy_kraken = tmp_path / "dummy.kraken"
+    dummy_kraken.write_text("", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="resolvers must not be empty"):
+        compare_bench_against_kraken2(tmp_path, taxonomy, kraken_output=dummy_kraken, workdir=tmp_path / "w", resolvers=())
 
     with pytest.raises(ValueError, match="unknown resolver"):
-        compare_bench_against_kraken2(tmp_path, taxonomy, workdir=tmp_path / "w", resolvers=("hard", "nope"))
+        compare_bench_against_kraken2(
+            tmp_path, taxonomy, kraken_output=dummy_kraken, workdir=tmp_path / "w", resolvers=("hard", "nope")
+        )
 
-    with pytest.raises(ValueError, match="baseline 'hard'"):
-        compare_bench_against_kraken2(tmp_path, taxonomy, workdir=tmp_path / "w", resolvers=("genus_plurality",))
+    with pytest.raises(ValueError, match="colouring_sets must not be empty"):
+        compare_bench_against_kraken2(
+            tmp_path, taxonomy, kraken_output=dummy_kraken, workdir=tmp_path / "w", resolvers=("hard",), colouring_sets=()
+        )
 
     with pytest.raises(ValueError, match="kraken2"):
         compare_bench_against_kraken2(
             tmp_path,
             taxonomy,
+            kraken_output=dummy_kraken,
             workdir=tmp_path / "w",
             resolvers=("hard",),
             colouring_sets=(("composition_kmeans",),),
         )
+
+    with pytest.raises(FileNotFoundError, match="Kraken 2 output file not found"):
+        parse_raw_kraken2_calls(tmp_path / "missing.kraken")
