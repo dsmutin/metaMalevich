@@ -78,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
         ("--kraken-output", "Kraken2 per-sequence output whose ids are CFA node ids"),
         ("--kaiju-db", "Kaiju database"),
         ("--kaiju-output", "Kaiju per-sequence output whose ids are CFA node ids"),
+        ("--metax-db", "Metax database (mxi or metax_db.json)"),
+        ("--metax-dmp-dir", "NCBI taxdump directory for Metax"),
+        ("--metax-output", "Metax classification file (.classify.txt.gz or .classify.txt)"),
     ):
         parser.add_argument(flag, type=Path, default=None, help=f"solve: {what}, passed to MetaMetro build()")
     parser.add_argument(
@@ -215,6 +218,9 @@ def _solve(args: argparse.Namespace) -> int:
         "kraken_output": args.kraken_output,
         "kaiju_db": args.kaiju_db,
         "kaiju_output": args.kaiju_output,
+        "metax_db": args.metax_db,
+        "metax_dmp_dir": args.metax_dmp_dir,
+        "metax_output": args.metax_output,
         "taxdump": args.taxdump,
         "resolver": args.resolver,
         "rank": args.rank,

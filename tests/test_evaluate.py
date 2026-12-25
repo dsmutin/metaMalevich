@@ -284,9 +284,14 @@ def test_abundance_scores_jaccard_edge_cases() -> None:
     """Jaccard handles empty profiles, exact match, disjoint sets, taxon 0, and minimum threshold."""
     from metamalevich.evaluate import jaccard
 
-    # Empty profiles -> 0.0
-    assert abundance_scores({}, {})["jaccard"] == 0.0
-    assert jaccard({}, {}) == 0.0
+    # Empty profiles -> None with unavailable_reasons (MetaMetro 0.40.0, #1365)
+    empty = abundance_scores({}, {})
+    assert empty["jaccard"] is None
+    assert empty["bray_curtis"] is None
+    assert empty["presence_f1"] is None
+    assert "jaccard" in empty["unavailable_reasons"]
+    assert "bray_curtis" in empty["unavailable_reasons"]
+    assert jaccard({}, {}) is None
 
     # Exact taxon set match (ignoring unclassified taxon 0) -> 1.0
     assert abundance_scores({0: 0.2, 10: 0.5, 20: 0.3}, {10: 0.1, 20: 0.9})["jaccard"] == pytest.approx(1.0)

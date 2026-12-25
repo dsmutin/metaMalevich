@@ -33,6 +33,7 @@ _METHODS = {
     "composition_kmeans": "k-means of k-mer composition features",
     "kraken2": "Kraken2 classification",
     "kaiju": "Kaiju classification",
+    "metax": "Metax classification",
     "decaying": "decaying leak of a neighbour colour layer",
     "read_accession": "read accessions",
     "coverage": "node coverage",

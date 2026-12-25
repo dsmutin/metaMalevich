@@ -109,7 +109,7 @@ def test_solve_bubble_reads_taxa_from_kraken2(
 
 
 def test_solve_without_a_taxonomic_layer_fails(tmp_path: Path, taxdump: Path, bubble_kraken: Path) -> None:
-    with pytest.raises(ValueError, match="taxonomic colouring kraken2"):
+    with pytest.raises(ValueError, match="taxonomic colouring \\(kraken2, metax\\)"):
         solve_benches(
             ["bubble_strain_2"],
             tmp_path / "work",
@@ -1774,3 +1774,140 @@ def test_metametro_bench_reads_manifest_parameters_source_and_rejects_unknown(
     captured = capsys.readouterr()
     assert "unknown colouring or namespace" in captured.err
     assert "Traceback" not in captured.err
+
+
+@pytest.mark.mandatory
+def test_solve_with_metax_weighted_classify_gz_uses_color_weights(
+    tmp_path: Path, taxdump: Path
+) -> None:
+    """solve_benches supports MetaMetro 0.41.0 metax weighted classify.txt.gz (#1382)."""
+    import gzip
+
+    # bubble_strain_2 CFA node ids are S, A, B, T.
+    metax_gz = tmp_path / "sample.classify.txt.gz"
+    lines = [
+        "read_id	taxid	rank	taxids	shares",
+        "S	562	species	562;561	0.80;0.20",
+        "A	562	species	562	1.0",
+        "B	561	genus	561	1.0",
+        "T	0	no rank	0	1.0",
+    ]
+    with gzip.open(metax_gz, "wt", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+    summary = solve_benches(
+        ["bubble_strain_2"],
+        tmp_path / "work",
+        colourings=["metax"],
+        metax_output=metax_gz,
+        taxdump=taxdump,
+        resolver="probability_sum",
+    )
+    assert summary["taxonomic_layer"] == "metax"
+    row = summary["benches"][0]
+    assert row["build_status"] == "built", row
+    assert row["metax_input"] == "given"
+    assert row["n_coloured_unitigs"] == 3
+
+    # Unweighted bench build carries both taxa on S; weighted CFA->CDBG preserves 0.8 / 0.2 shares
+    from metametro.contracts.classifiers import colour_from_metax_file_weighted
+    from metametro.converters.cfa_to_cdbg import cfa_to_cdbg
+    from metametro.formats.cfa import load_cfa
+
+    from metamalevich.solve import _colour_distributions
+    from metamalevich.tocumg import load_selected
+
+    bench_dir = tmp_path / "work" / "bubble_strain_2"
+    graph = load_selected(bench_dir, ["metax"])
+    dists = _colour_distributions(graph, namespace="metax")
+    s_uid = next(m.unitig_id for m in graph.mapping if m.cfa_node_id == "S")
+    assert set(dists[s_uid]) == {562, 561}
+
+    weighted_cfa = colour_from_metax_file_weighted(load_cfa(bench_dir / "cfa"), metax_gz)
+    weighted_cdbg = cfa_to_cdbg(weighted_cfa)
+    w_dists = _colour_distributions(weighted_cdbg, namespace="metax")
+    ws_uid = next(m.unitig_id for m in weighted_cdbg.mapping if m.cfa_node_id == "S")
+    assert w_dists[ws_uid][562] == pytest.approx(0.8)
+    assert w_dists[ws_uid][561] == pytest.approx(0.2)
+
+    metrics_payload = json.loads(Path(row["metrics_path"]).read_text(encoding="utf-8"))
+    by_name = {item["name"]: item for item in metrics_payload["colourings_used"]}
+    assert "metax" in by_name
+    assert by_name["metax"]["method"] == "Metax classification"
+
+
+@pytest.mark.mandatory
+def test_solve_with_metax_two_column_tsv_skips_unclassified_zero(
+    tmp_path: Path, taxdump: Path
+) -> None:
+    """solve_benches supports 2-column seq_id\ttaxid Metax 0.9.x TSV (#1382)."""
+    metax_tsv = tmp_path / "classify.txt"
+    metax_tsv.write_text("S	562\nA	562\nB	561\nT	0\n", encoding="utf-8")
+
+    summary = solve_benches(
+        ["bubble_strain_2"],
+        tmp_path / "work",
+        colourings=["metax"],
+        metax_output=metax_tsv,
+        taxdump=taxdump,
+    )
+    assert summary["taxonomic_layer"] == "metax"
+    row = summary["benches"][0]
+    assert row["build_status"] == "built", row
+    assert row["metax_input"] == "given"
+    assert row["n_coloured_unitigs"] == 3
+
+
+@pytest.mark.mandatory
+def test_solve_with_metax_skips_without_input_and_rejects_no_taxonomic_layer(
+    tmp_path: Path, taxdump: Path
+) -> None:
+    """metax without metax_output/metax_db skips cleanly; no taxonomic layer raises."""
+    summary = solve_benches(
+        ["bubble_strain_2"],
+        tmp_path / "work",
+        colourings=["metax"],
+        taxdump=taxdump,
+    )
+    assert summary["taxonomic_layer"] == "metax"
+    row = summary["benches"][0]
+    assert row["build_status"] == "skipped"
+    assert "no metax input" in row["skipped"]
+
+    with pytest.raises(ValueError, match="taxonomic colouring"):
+        solve_benches(
+            ["bubble_strain_2"],
+            tmp_path / "work2",
+            colourings=["decaying"],
+            taxdump=taxdump,
+        )
+
+
+@pytest.mark.mandatory
+def test_cli_solve_forwards_metax_flags(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CLI --metax-output, --metax-db, and --metax-dmp-dir forward to solve_benches (#1382)."""
+    from metamalevich.cli import main
+
+    captured: dict = {}
+
+    def _fake_solve(names, workdir, colourings, **kwargs):
+        captured["names"] = list(names)
+        captured["colourings"] = colourings
+        captured.update(kwargs)
+        return {"ok": True, "benches": []}
+
+    monkeypatch.setattr("metamalevich.solve.solve_benches", _fake_solve)
+    rc = main([
+        "solve",
+        "--bench", "bubble_strain_2",
+        "--colouring", "metax",
+        "--metax-output", str(tmp_path / "c.txt"),
+        "--metax-db", str(tmp_path / "db.mxi"),
+        "--metax-dmp-dir", str(tmp_path / "dmp"),
+        "--workdir", str(tmp_path / "w"),
+    ])
+    assert rc == 0
+    assert captured["colourings"] == ["metax"]
+    assert captured["metax_output"] == tmp_path / "c.txt"
+    assert captured["metax_db"] == tmp_path / "db.mxi"
+    assert captured["metax_dmp_dir"] == tmp_path / "dmp"
