@@ -1509,8 +1509,11 @@ def test_profile_l1_counts_over_prediction_label_splits_and_calls_above_genus(
     genus = metrics["profile_genus"]
     assert genus["l1"] == pytest.approx(18 / 28)
     assert genus["bray_curtis"] == pytest.approx(genus["l1"] / 2)
+    assert genus["jaccard"] == pytest.approx(1.0)
     assert metrics["exact"]["l1"] == pytest.approx(34 / 28)
     assert metrics["exact"]["bray_curtis"] == pytest.approx(metrics["exact"]["l1"] / 2)
+    # Exact sets: pred {562, 620, 543}, gold {561, 620} -> Jaccard = 1/4 = 0.25 (presence_f1 = 0.4, M10).
+    assert metrics["exact"]["jaccard"] == pytest.approx(0.25)
 
 
 def test_gold_digest_refusal_has_its_own_metrics_reason(

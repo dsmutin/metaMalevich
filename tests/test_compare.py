@@ -699,3 +699,107 @@ def test_compare_synthetic_bench_forwards_read_level_arguments(tmp_path: Path) -
     assert rb["ranks"]["family"]["fp"] == 0
     assert rb["ranks"]["species"]["tp"] == 1
     assert rb["ranks"]["species"]["fp"] == 1
+
+
+def test_extract_flat_metrics_none_and_compute_deltas_jaccard_signs() -> None:
+    """Empty metrics expose None jaccard keys (M12) and deltas preserve sign (M15, M16)."""
+    from metamalevich.compare import _compute_deltas, _extract_flat_metrics
+
+    empty = _extract_flat_metrics(None)
+    assert "genus_profile_jaccard" in empty and empty["genus_profile_jaccard"] is None
+    assert "exact_profile_jaccard" in empty and empty["exact_profile_jaccard"] is None
+
+    baseline = {
+        **empty,
+        "species_hits": 4,
+        "species_f1": 0.5,
+        "genus_hits": 6,
+        "genus_f1": 0.75,
+        "family_hits": 8,
+        "deepest_recall": 0.8,
+        "unresolved": 2,
+        "genus_profile_l1": 0.4,
+        "exact_profile_l1": 0.6,
+        "genus_profile_jaccard": 0.5,
+        "exact_profile_jaccard": 0.75,
+    }
+    candidate = {
+        **baseline,
+        "genus_profile_jaccard": 0.8,
+        "exact_profile_jaccard": 0.25,
+    }
+    deltas = _compute_deltas(candidate, baseline)
+    assert deltas["genus_profile_jaccard"] == pytest.approx(+0.3)
+    assert deltas["exact_profile_jaccard"] == pytest.approx(-0.5)
+
+
+def test_format_markdown_table_positional_cells_for_genus_jaccard() -> None:
+    """Positional Markdown parsing catches missing separator, swapped cells, or exact/genus mix-ups (M18-M20, M22)."""
+    base_m = {
+        "labelled": 10,
+        "species_hits": 5,
+        "species_f1": 0.500,
+        "genus_hits": 7,
+        "genus_f1": 0.700,
+        "family_hits": 8,
+        "deepest_recall": 0.800,
+        "unresolved": 2,
+        "genus_profile_l1": 0.300,
+        "exact_profile_l1": 0.600,
+        "genus_profile_jaccard": 0.625,
+        "exact_profile_jaccard": 0.250,
+    }
+    cand_m = {
+        **base_m,
+        "genus_f1": 0.820,
+        "genus_profile_l1": 0.425,
+        "genus_profile_jaccard": 0.375,
+        "exact_profile_jaccard": 0.750,
+    }
+    report = {
+        "colouring_sets": [["kraken2"]],
+        "rows": [
+            {
+                "colouring_set_label": "raw_kraken2",
+                "resolver": "raw_kraken2",
+                "is_baseline": True,
+                "solved": True,
+                "metrics": base_m,
+                "delta_vs_raw_kraken2": {k: 0 for k in base_m},
+            },
+            {
+                "colouring_set_label": "kraken2",
+                "resolver": "hard",
+                "is_baseline": False,
+                "solved": True,
+                "metrics": cand_m,
+                "delta_vs_raw_kraken2": {
+                    **{k: 0 for k in base_m},
+                    "genus_f1": 0.120,
+                    "genus_profile_l1": 0.125,
+                    "genus_profile_jaccard": -0.250,
+                    "exact_profile_jaccard": 0.500,
+                },
+            },
+        ],
+        "stability": {"hard": {"stable": True, "all_solved": True, "max_profile_l1_diff": 0.0}},
+    }
+    lines = format_markdown_table(report).splitlines()
+
+    def _cells(line: str) -> list[str]:
+        assert line.startswith("| ") and line.endswith(" |")
+        return [part.strip() for part in line[1:-1].split("|")]
+
+    header = _cells(lines[0])
+    sep = _cells(lines[1])
+    raw_cells = _cells(lines[2])
+    hard_cells = _cells(lines[3])
+
+    assert len(header) == 13
+    assert len(sep) == 13
+    assert len(raw_cells) == 13
+    assert len(hard_cells) == 13
+    assert header[-2:] == ["Δ Genus L1", "Genus Jaccard"]
+    assert sep == ["---", "---", *(["---:"] * 11)]
+    assert raw_cells[-2:] == ["—", "0.625"]
+    assert hard_cells[-2:] == ["+0.125", "0.375"]
