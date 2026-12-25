@@ -95,6 +95,9 @@ Run the CLI as `python -m metamalevich`. After `conda env create -f environment.
 | `--kraken-output` | unset | Kraken2 per-sequence output whose ids are CFA node ids |
 | `--kaiju-db` | unset | Kaiju database passed to MetaMetro `build()` |
 | `--kaiju-output` | unset | Kaiju per-sequence output whose ids are CFA node ids |
+| `--metax-db` | `solve`: Metax database (`.mxi` or `metax_db.json`), passed to MetaMetro `build()` |
+| `--metax-dmp-dir` | `solve`: NCBI taxdump directory for Metax, passed to MetaMetro `build()` |
+| `--metax-output` | `solve`: Metax classification file (`.classify.txt.gz` or `.classify.txt`), passed to MetaMetro `build()` |
 | `--resolver` | `genus_plurality` | `genus_plurality`, `gated_neighbour`, `probability_sum`, `hard`, or `path_consensus` |
 | `--rank` | `species` | Primary solve gold rank: `genus`, `species`, `family`, or `deepest`. `deepest` scores each call at the deepest rank that call supports. |
 | `--taxdump` | `$TAXDUMP` | NCBI TAXDUMP directory with `nodes.dmp` and `names.dmp` |

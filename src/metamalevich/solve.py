@@ -32,6 +32,7 @@ from metamalevich.tocumg import load_selected
 
 TAXONOMIC_COLOURING = "kraken2"
 TAXONOMIC_NAMESPACE = "kraken2"
+TAXONOMIC_COLOURINGS = ("kraken2", "metax")
 SOLVE_COLOURINGS = (TAXONOMIC_COLOURING, "composition_kmeans", "decaying")
 RESOLVERS = ("genus_plurality", "gated_neighbour", "probability_sum", "hard", "path_consensus")
 RESOLVER = RESOLVERS[0]
@@ -53,6 +54,9 @@ def solve_benches(
     kraken_output: Path | None = None,
     kaiju_db: Path | None = None,
     kaiju_output: Path | None = None,
+    metax_db: Path | None = None,
+    metax_dmp_dir: Path | None = None,
+    metax_output: Path | None = None,
     taxdump: Path | None = None,
     resolver: str = RESOLVER,
     rank: str = DEFAULT_SOLVE_RANK,
@@ -126,19 +130,21 @@ def solve_benches(
     layers = tuple(str(name) for name in (colourings or SOLVE_COLOURINGS))
     if not layers:
         raise ValueError("solve requires at least one colouring")
-    if TAXONOMIC_COLOURING not in layers:
+    taxonomic_layer = next((name for name in layers if name in TAXONOMIC_COLOURINGS), None)
+    if taxonomic_layer is None:
         raise ValueError(
-            f"solve requires the taxonomic colouring {TAXONOMIC_COLOURING}; "
+            f"solve requires a taxonomic colouring ({', '.join(TAXONOMIC_COLOURINGS)}); "
             f"got {', '.join(layers)}"
         )
     has_kraken = kraken_output is not None or kraken_db is not None
+    has_metax = metax_output is not None or metax_db is not None
     if taxdump is not None:
         chosen, taxdump_source = taxdump, "cli"
     elif os.environ.get("TAXDUMP"):
         chosen, taxdump_source = os.environ["TAXDUMP"], "env"
     else:
         chosen, taxdump_source = None, None
-    if has_kraken and chosen is None:
+    if taxonomic_layer == "kraken2" and has_kraken and chosen is None:
         for name in requested:
             try:
                 has_pin = _kraken_pin_index(name) is not None
@@ -155,7 +161,7 @@ def solve_benches(
     taxonomy: Taxonomy | None = None
     taxdump_path: str | None = None
     taxdump_sha256: str | None = None
-    if has_kraken or chosen is not None:
+    if (taxonomic_layer == "kraken2" and has_kraken) or (taxonomic_layer == "metax" and has_metax) or chosen is not None:
         taxonomy = _load_taxdump(chosen)
         taxdump_path, taxdump_sha256 = _taxdump_provenance(Path(chosen))
     classifiers = {
@@ -163,6 +169,9 @@ def solve_benches(
         "kraken_output": kraken_output,
         "kaiju_db": kaiju_db,
         "kaiju_output": kaiju_output,
+        "metax_db": metax_db,
+        "metax_dmp_dir": metax_dmp_dir,
+        "metax_output": metax_output,
     }
     root = Path(workdir)
     root.mkdir(parents=True, exist_ok=True)
@@ -172,29 +181,48 @@ def solve_benches(
         destination = root / spec.name
         missing = _phage_preflight(spec)
         run_execute = bool(execute) or (spec.name.startswith(_PHAGE_PREFIX) and not missing)
-        try:
-            pin_index = None if has_kraken else _kraken_pin_index(spec.name)
-        except _PIN_ERRORS as exc:
-            rows.append(_error_row(name, spec.name, f"MetaMetro Kraken2 pin: {exc}"))
-            continue
-        pinned = pin_index is not None
         will_build = spec.kind == "inprocess" or run_execute
-        if not (has_kraken or pinned) and will_build:
-            row = {
-                "bench": name,
-                "canonical_name": spec.name,
-                "build_status": "skipped",
-                "solved": False,
-                "skipped": (
-                    f"no kraken2 input for {spec.name}: no kraken_output or kraken_db "
-                    "(--kraken-output, --kraken-db) was given, and MetaMetro pins no Kraken2 "
-                    "output for this bench"
-                ),
-            }
-            if missing:
-                row["missing"] = missing
-            rows.append(row)
-            continue
+        if taxonomic_layer == "kraken2":
+            try:
+                pin_index = None if has_kraken else _kraken_pin_index(spec.name)
+            except _PIN_ERRORS as exc:
+                rows.append(_error_row(name, spec.name, f"MetaMetro Kraken2 pin: {exc}"))
+                continue
+            pinned = pin_index is not None
+            if not (has_kraken or pinned) and will_build:
+                row = {
+                    "bench": name,
+                    "canonical_name": spec.name,
+                    "build_status": "skipped",
+                    "solved": False,
+                    "skipped": (
+                        f"no kraken2 input for {spec.name}: no kraken_output or kraken_db "
+                        "(--kraken-output, --kraken-db) was given, and MetaMetro pins no Kraken2 "
+                        "output for this bench"
+                    ),
+                }
+                if missing:
+                    row["missing"] = missing
+                rows.append(row)
+                continue
+        else:
+            pin_index = None
+            pinned = False
+            if not has_metax and will_build:
+                row = {
+                    "bench": name,
+                    "canonical_name": spec.name,
+                    "build_status": "skipped",
+                    "solved": False,
+                    "skipped": (
+                        f"no metax input for {spec.name}: no metax_output or metax_db "
+                        "(--metax-output, --metax-db) was given"
+                    ),
+                }
+                if missing:
+                    row["missing"] = missing
+                rows.append(row)
+                continue
         bench_taxonomy, bench_source = taxonomy, taxdump_source
         bench_taxdump_path, bench_taxdump_sha256 = taxdump_path, taxdump_sha256
         if will_build and bench_taxonomy is None:
@@ -240,11 +268,14 @@ def solve_benches(
             canonical = row["identity_canonical"]
             # None when MetaMetro pins no canonical identity for this bench.
             row["identity_match"] = None if canonical is None else result.identity == canonical
-        if has_kraken:
-            row["kraken2_input"] = "given"
-        elif pinned:
-            row["kraken2_input"] = "metametro_pin"
-            row["kraken_pin_index"] = pin_index
+        if taxonomic_layer == "kraken2":
+            if has_kraken:
+                row["kraken2_input"] = "given"
+            elif pinned:
+                row["kraken2_input"] = "metametro_pin"
+                row["kraken_pin_index"] = pin_index
+        elif has_metax:
+            row["metax_input"] = "given"
         if will_build and bench_taxonomy is not None:
             row["taxdump"] = bench_taxonomy.version
             row["taxdump_source"] = bench_source
@@ -266,6 +297,7 @@ def solve_benches(
                         rank,
                         colourings_used=list(result.colourings),
                         colourings_requested=list(layers),
+                        taxonomic_namespace=taxonomic_layer,
                     )
                 )
             except _BUILD_ERRORS as exc:
@@ -347,7 +379,7 @@ def solve_benches(
         "ok": ok,
         "resolver": resolver,
         "rank": rank,
-        "taxonomic_layer": TAXONOMIC_COLOURING,
+        "taxonomic_layer": taxonomic_layer,
         "colourings": list(layers),
         "colourings_used": _merge_used(rows),
         "benches": rows,
@@ -447,25 +479,31 @@ def _resolve_built(
     rank: str = DEFAULT_SOLVE_RANK,
     colourings_used: Sequence[str] | None = None,
     colourings_requested: Sequence[str] | None = None,
+    taxonomic_namespace: str | None = None,
 ) -> dict:
-    """Run ``resolver`` on the kraken2 taxa of one built ToCUMG and write its outputs."""
+    """Run ``resolver`` on the taxonomic layer (``kraken2`` or ``metax``) of one built ToCUMG."""
     graph = load_selected(outdir, colourings)
     namespaces = sorted({str(row["namespace"]) for row in graph.colors or []})
-    if TAXONOMIC_NAMESPACE not in namespaces:
+    tax_ns = taxonomic_namespace
+    if tax_ns is None:
+        tax_ns = next((str(name) for name in colourings if str(name) in TAXONOMIC_COLOURINGS), None)
+    if tax_ns is None:
+        tax_ns = next((ns for ns in namespaces if ns in TAXONOMIC_COLOURINGS), TAXONOMIC_NAMESPACE)
+    if tax_ns not in namespaces:
         raise ValueError(
-            f"{outdir} has no {TAXONOMIC_NAMESPACE} colours; namespaces: {', '.join(namespaces) or '(none)'}"
+            f"{outdir} has no {tax_ns} colours; namespaces: {', '.join(namespaces) or '(none)'}"
         )
-    distributions = _colour_distributions(graph)
+    distributions = _colour_distributions(graph, namespace=tax_ns)
     taxa = sorted({taxon for weights in distributions.values() for taxon in weights})
     unknown = [taxon for taxon in taxa if taxon not in taxonomy.by_id]
     if unknown:
         shown = ", ".join(str(taxon) for taxon in unknown[:10])
         raise ValueError(
-            f"{outdir}: {len(unknown)} kraken2 taxon ids are not in TAXDUMP {taxonomy.version}: {shown}"
+            f"{outdir}: {len(unknown)} {tax_ns} taxon ids are not in TAXDUMP {taxonomy.version}: {shown}"
         )
     coloured = sum(1 for weights in distributions.values() if weights)
     if coloured == 0:
-        raise ValueError(f"{outdir}: the {TAXONOMIC_NAMESPACE} layer colours no unitig")
+        raise ValueError(f"{outdir}: the {tax_ns} layer colours no unitig")
     edges = [
         {
             "edge_id": link.link_id,
@@ -785,17 +823,16 @@ def _gold_metrics(
     }, None
 
 
-def _colour_distributions(graph) -> dict[str, dict[int, float]]:
-    """Normalized mass on the kraken2 taxon ids MetaMetro left on each unitig.
+def _colour_distributions(graph, *, namespace: str = TAXONOMIC_NAMESPACE) -> dict[str, dict[int, float]]:
+    """Normalized mass on the taxonomic colour ids (``kraken2`` or ``metax``) on each unitig.
 
-    Uses ``graph.color_weights`` (from MetaMetro's weighted Kraken2 colouring,
-    mapped through ``graph.mapping``) when present, and falls back to uniform
-    mass when a unitig carries unweighted colours. Only the ``kraken2``
-    namespace holds taxa; its colour value is the NCBI taxon id.
+    Uses ``graph.color_weights`` (from MetaMetro's weighted Kraken2 or Metax
+    colouring, mapped through ``graph.mapping``) when present, and falls back
+    to uniform mass when a unitig carries unweighted colours.
     """
     from .tocumg import node_colour_distributions
 
-    return node_colour_distributions(graph, namespace=TAXONOMIC_NAMESPACE)
+    return node_colour_distributions(graph, namespace=namespace)
 
 
 def _phage_preflight(spec) -> list[str]:
