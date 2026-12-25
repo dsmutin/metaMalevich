@@ -803,3 +803,121 @@ def test_format_markdown_table_positional_cells_for_genus_jaccard() -> None:
     assert sep == ["---", "---", *(["---:"] * 11)]
     assert raw_cells[-2:] == ["—", "0.625"]
     assert hard_cells[-2:] == ["+0.125", "0.375"]
+
+
+@pytest.mark.mandatory
+def test_realized_truth_for_bench_and_compare_truth_sources(tmp_path: Path):
+    """#1377: realized_truth_for_bench & compare_bench_against_kraken2 attach ProfilingTruth realized scores."""
+    from metamalevich.compare import (
+        compare_bench_against_kraken2,
+        format_markdown_table,
+        realized_truth_for_bench,
+    )
+    from metametro.bench.build import build
+
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    tax = parse_taxdump(taxdump)
+    _, kraken_path = _write_kraken_for_bench("bubble_strain_2", tmp_path)
+
+    # Bench WITHOUT read metadata -> realized_truth_for_bench returns None & truth_sources is None
+    built_empty = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "bench_no_reads",
+        kraken_output=kraken_path,
+        colourings=["kraken2"],
+    )
+    bench_no_reads = built_empty.outdir
+    for rel in ("reads/metadata.tsv", "ground_truth/read_to_genome.tsv", "reads/ground_truth/read_to_genome.tsv"):
+        p = bench_no_reads / rel
+        if p.exists():
+            p.unlink()
+    assert realized_truth_for_bench(bench_no_reads, taxonomy=tax) is None
+
+    # Explicit missing read_to_genome raises FileNotFoundError
+    with pytest.raises(FileNotFoundError):
+        realized_truth_for_bench(bench_no_reads, read_to_genome=tmp_path / "missing.tsv", taxonomy=tax)
+
+    # Bench WITH reads/metadata.tsv & ground_truth/taxon_values.tsv
+    built = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "bench_with_reads",
+        kraken_output=kraken_path,
+        colourings=["kraken2"],
+    )
+    bench = built.outdir
+    (bench / "reads").mkdir(exist_ok=True)
+    (bench / "reads" / "metadata.tsv").write_text(
+        "read_id\tgenome_id\tsample_id\tambiguous\n"
+        "r1\tgA\ts1\t0\n"
+        "r2\tgA\ts1\t0\n"
+        "r3\tgA\ts1\t0\n"
+        "r4\tgB\ts1\t0\n",
+        encoding="utf-8",
+    )
+    (bench / "ground_truth").mkdir(exist_ok=True)
+    (bench / "ground_truth" / "taxon_values.tsv").write_text(
+        "genome_id\ttaxid\n"
+        "gA\t562\n"
+        "gB\t573\n",
+        encoding="utf-8",
+    )
+
+    # Explicit missing nodes_dmp raises FileNotFoundError
+    with pytest.raises(FileNotFoundError):
+        realized_truth_for_bench(bench, nodes_dmp=tmp_path / "no_nodes.dmp")
+
+    real_genus = realized_truth_for_bench(bench, taxonomy=tax, rank="genus")
+    assert real_genus is not None
+    assert real_genus.source == "realized"
+    assert real_genus.rank == "genus"
+    assert real_genus.origin == "reads/metadata.tsv"
+    assert real_genus.total_fragments == 4
+    assert real_genus.abundances == {561: pytest.approx(0.75), 570: pytest.approx(0.25)}
+
+    real_via_nodes = realized_truth_for_bench(bench, nodes_dmp=taxdump / "nodes.dmp", rank="genus")
+    assert real_via_nodes is not None
+    assert real_via_nodes.abundances == {561: pytest.approx(0.75), 570: pytest.approx(0.25)}
+
+    real_exact = realized_truth_for_bench(bench, taxonomy=tax, rank=None)
+    assert real_exact is not None
+    assert real_exact.rank == ""
+    assert real_exact.abundances == {562: pytest.approx(0.75), 573: pytest.approx(0.25)}
+
+    # Explicit read_to_genome without genome_to_taxid raises ValueError
+    (bench_no_reads / "reads").mkdir(exist_ok=True)
+    r2g_only = bench_no_reads / "reads" / "metadata.tsv"
+    r2g_only.write_text("read_id\tgenome_id\tsample_id\tambiguous\nr1\tgA\ts1\t0\n", encoding="utf-8")
+    for rel in ("ground_truth/taxon_values.tsv", "ground_truth/metadata.tsv", "metadata.tsv"):
+        p = bench_no_reads / rel
+        if p.exists():
+            p.unlink()
+    with pytest.raises(ValueError):
+        realized_truth_for_bench(bench_no_reads, read_to_genome=r2g_only, taxonomy=tax)
+
+    report = compare_bench_against_kraken2(
+        bench,
+        tax,
+        kraken_output=kraken_path,
+        workdir=tmp_path / "work",
+        resolvers=("hard",),
+        colouring_sets=(("kraken2",),),
+        rank="genus",
+    )
+    assert report["truth_sources"] == {
+        "realized": {
+            "source": "realized",
+            "rank": "genus",
+            "origin": "reads/metadata.tsv",
+            "total_fragments": 4,
+            "ambiguous_skipped": 0,
+        }
+    }
+    for row in report["rows"]:
+        scores = row["realized_profile_scores"]
+        assert scores["truth_source"] == "realized"
+        assert scores["truth_rank"] == "genus"
+        assert scores["truth_origin"] == "reads/metadata.tsv"
+        assert "l1" in scores and "jaccard" in scores
+
+    md = format_markdown_table(report)
+    assert "Profiling truth source (`realized`): `reads/metadata.tsv`" in md

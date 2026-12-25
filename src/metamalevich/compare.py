@@ -127,6 +127,109 @@ def _taxonomy_to_parents_ranks(taxonomy: Taxonomy) -> tuple[dict[int, int], dict
     return parents, ranks
 
 
+_NCBI_RANK_TO_SHORT = {
+    "species": "S",
+    "genus": "G",
+    "family": "F",
+    "order": "O",
+    "class": "C",
+    "phylum": "P",
+    "superkingdom": "D",
+}
+
+
+def _find_read_metadata(bench_dir: Path) -> Path | None:
+    """Locate a MetaMetro read metadata table, preferring ``reads/metadata.tsv``."""
+    for rel in (
+        Path("reads") / "metadata.tsv",
+        Path("ground_truth") / "read_to_genome.tsv",
+        Path("reads") / "ground_truth" / "read_to_genome.tsv",
+    ):
+        cand = bench_dir / rel
+        if cand.is_file():
+            return cand
+    return None
+
+
+def realized_truth_for_bench(
+    bench_dir: Path,
+    *,
+    read_to_genome: Path | None = None,
+    genome_to_taxid: Mapping[str, int] | None = None,
+    nodes_dmp: Path | None = None,
+    taxonomy: Taxonomy | None = None,
+    rank: str | None = "species",
+):
+    """Build a ``realized`` ``ProfilingTruth`` from bench read metadata via MetaMetro 0.39.0.
+
+    Returns ``None`` when auto-discovery finds no read metadata or no numeric
+    ``genome_to_taxid`` mapping. Explicit missing ``read_to_genome`` or
+    ``nodes_dmp`` raises ``FileNotFoundError`` immediately.
+    """
+    from metametro.bench.scoring import realized_truth_from_read_metadata
+    from metametro.bench.scoring.read_binning import load_taxdump_nodes
+
+    bench_path = Path(bench_dir)
+    explicit_r2g = read_to_genome is not None
+    r2g_path = Path(read_to_genome) if read_to_genome is not None else _find_read_metadata(bench_path)
+    if r2g_path is None:
+        return None
+    if not r2g_path.is_file():
+        raise FileNotFoundError(f"read_to_genome table not found: {r2g_path}")
+
+    g2t = dict(genome_to_taxid) if genome_to_taxid is not None else _load_genome_to_taxid(bench_path)
+    if not g2t:
+        if explicit_r2g:
+            raise ValueError(f"No numeric genome_to_taxid metadata found for {bench_path}")
+        return None
+
+    nodes_path = Path(nodes_dmp) if nodes_dmp is not None else None
+    if nodes_path is not None and not nodes_path.is_file():
+        raise FileNotFoundError(f"NCBI nodes.dmp not found: {nodes_path}")
+
+    parents = ranks_map = None
+    if rank is not None:
+        if nodes_path is not None:
+            parents, ranks_map = load_taxdump_nodes(nodes_path)
+        elif taxonomy is not None:
+            parents, ranks_map = _taxonomy_to_parents_ranks(taxonomy)
+
+    try:
+        origin = str(r2g_path.relative_to(bench_path))
+    except ValueError:
+        origin = r2g_path.name
+    return realized_truth_from_read_metadata(
+        r2g_path,
+        g2t,
+        parents=parents,
+        ranks=ranks_map,
+        rank=rank or "",
+        origin=origin,
+    )
+
+
+def _roll_profile_fractions(
+    profile_fractions: Mapping[str, float],
+    taxonomy: Taxonomy,
+    rank: str,
+) -> dict[int, float]:
+    """Roll string-keyed ``profile_fractions`` to an NCBI rank (or exact taxids when ``rank`` is empty)."""
+    short = _NCBI_RANK_TO_SHORT.get(rank) if rank else None
+    out: dict[int, float] = {}
+    for raw_tid, frac in profile_fractions.items():
+        val = float(frac)
+        if val <= 0:
+            continue
+        tid = int(raw_tid)
+        if tid == 0 or short is None:
+            target = tid
+        else:
+            anc = taxonomy.ancestor_at_rank(tid, short)
+            target = 0 if anc is None else anc
+        out[target] = out.get(target, 0.0) + val
+    return out
+
+
 def score_read_level_kraken2(
     bench_dir: Path,
     *,
@@ -508,6 +611,53 @@ def compare_bench_against_kraken2(
         ranks=read_binning_ranks,
     )
 
+    from metametro.bench.scoring import score_profiling
+    from metametro.errors import ContractError
+
+    realized_rank = rank if rank in _NCBI_RANK_TO_SHORT else "genus"
+    try:
+        realized_truth = realized_truth_for_bench(
+            bench_path,
+            read_to_genome=read_to_genome,
+            genome_to_taxid=genome_to_taxid,
+            nodes_dmp=nodes_dmp,
+            taxonomy=taxonomy,
+            rank=realized_rank,
+        )
+    except ContractError:
+        try:
+            realized_truth = realized_truth_for_bench(
+                bench_path,
+                read_to_genome=read_to_genome,
+                genome_to_taxid=genome_to_taxid,
+                nodes_dmp=nodes_dmp,
+                taxonomy=taxonomy,
+                rank=None,
+            )
+        except ContractError as exc:
+            if read_to_genome is not None and "missing required metadata columns" not in str(exc):
+                raise
+            realized_truth = None
+
+    truth_sources: dict | None = None
+    if realized_truth is not None:
+        truth_sources = {
+            "realized": {
+                "source": realized_truth.source,
+                "rank": realized_truth.rank,
+                "origin": realized_truth.origin,
+                "total_fragments": realized_truth.total_fragments,
+                "ambiguous_skipped": realized_truth.ambiguous_skipped,
+            }
+        }
+        for row in rows:
+            pred_prof = _roll_profile_fractions(row["profile_fractions"], taxonomy, realized_truth.rank)
+            row["realized_profile_scores"] = score_profiling(
+                pred_prof,
+                realized_truth,
+                truth_source="realized",
+            )
+
     return {
         "bench_dir": str(bench_path),
         "kraken_output": str(kraken_path),
@@ -516,6 +666,7 @@ def compare_bench_against_kraken2(
         "resolvers": chosen_resolvers,
         "colouring_sets": [list(cs) for cs in chosen_sets],
         "libraries": libraries,
+        "truth_sources": truth_sources,
         "read_binning_baseline": read_binning,
         "rows": rows,
         "stability": stability,
@@ -641,4 +792,12 @@ def format_markdown_table(report: dict) -> str:
                 f"{_fmt(score['sensitivity'])} | {_fmt(score['ppv'])} | "
                 f"{_fmt(score['f1'])} | {_fmt(score['coverage'])} |"
             )
+    truth_sources = report.get("truth_sources") or {}
+    realized_meta = truth_sources.get("realized") if isinstance(truth_sources, Mapping) else None
+    if realized_meta:
+        lines.append(
+            f"Profiling truth source (`{realized_meta['source']}`): `{realized_meta['origin']}` "
+            f"(rank `{realized_meta['rank'] or 'exact'}`, {realized_meta['total_fragments']} fragments, "
+            f"{realized_meta['ambiguous_skipped']} ambiguous skipped)."
+        )
     return "\n".join(lines) + "\n"
