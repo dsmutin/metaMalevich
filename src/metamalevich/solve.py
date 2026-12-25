@@ -101,11 +101,13 @@ def solve_benches(
     gold digest (``metrics_reason`` starts with ``gold digest check failed``).
     Every built bench writes ``<workdir>/solve/<bench>/metrics.json``
     (``resolver``, ``metrics``, ``metrics_reason``), also when ``metrics`` is
-    null. ``metrics.profile_genus`` holds ``l1``, ``bray_curtis``, ``pearson``
-    and ``spearman`` of the length-weighted genus profile against gold, on the
-    unitigs whose gold has a genus ancestor; it is null, with
-    ``profile_genus_reason``, when no gold label has one. ``metrics.exact``
-    adds ``l1`` and ``bray_curtis`` on exact taxon ids. For a TAXDUMP from
+    null. ``metrics.profile_genus`` holds ``l1``, ``bray_curtis``, ``pearson``,
+    ``spearman``, ``r2``, ``presence_f1``, ``presence_precision``,
+    ``presence_recall``, and ``jaccard`` (via ``metametro.bench.scoring``) of
+    the length-weighted genus profile against gold, on the unitigs whose gold
+    has a genus ancestor; it is null, with ``profile_genus_reason``, when no
+    gold label has one. ``metrics.exact`` adds ``l1``, ``bray_curtis``, and
+    ``jaccard`` on exact taxon ids. For a TAXDUMP from
     ``taxdump`` or the environment the summary and each built row record
     ``taxdump_path`` and ``taxdump_sha256``; a pinned TAXDUMP records them on
     the row only. A ``build()`` failure or an unexpected build status becomes

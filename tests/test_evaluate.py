@@ -295,6 +295,52 @@ def test_abundance_scores_jaccard_edge_cases() -> None:
     # Only unclassified mass -> 0.0
     assert abundance_scores({0: 1.0}, {10: 1.0})["jaccard"] == 0.0
 
+    # Partial overlap distinguishes jaccard (0.5) from presence_f1 (2/3) and checks direct re-export (M04).
+    import metametro.bench.scoring as mm_scoring
+    assert jaccard is mm_scoring.jaccard
+    assert jaccard({10: 0.5, 20: 0.5}, {10: 1.0}) == pytest.approx(0.5)
+    assert abundance_scores({10: 0.5, 20: 0.5}, {10: 1.0})["presence_f1"] == pytest.approx(2.0 / 3.0)
+
     # Threshold ``minimum`` filters out trace taxa below or equal to the cutoff.
     assert abundance_scores({10: 0.95, 20: 0.05}, {10: 1.0}, minimum=0.05)["jaccard"] == pytest.approx(1.0)
     assert abundance_scores({10: 0.95, 20: 0.05}, {10: 1.0}, minimum=0.0)["jaccard"] == pytest.approx(0.5)
+
+
+def test_run_benchmark_writes_jaccard_column_in_summary_metrics_tsv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """summary/metrics.tsv written by run_benchmark includes the jaccard column and its values (M06)."""
+    import csv
+    import metamalevich.bench as bench
+
+    row = {
+        "dataset": "samovar10",
+        "hypothesis": "probability_sum",
+        "l1": 0.25,
+        "bray_curtis": 0.125,
+        "pearson": 0.9,
+        "spearman": 0.85,
+        "jaccard": 0.5,
+        "precision": 0.8,
+        "recall": 0.75,
+        "f1": 0.77,
+        "accuracy": 0.8,
+        "false_positive_rate": 0.1,
+        "neighbour_agreement": 0.9,
+        "unclassified_fraction": 0.05,
+    }
+    init_row = {**row, "hypothesis": "initial_colouring", "l1": 0.4, "f1": 0.7, "jaccard": 0.25}
+    monkeypatch.setattr(bench, "run_dataset", lambda *_a, **_kw: [init_row, row])
+    monkeypatch.setattr(bench, "write_summary_charts", lambda *_a, **_kw: None)
+    monkeypatch.setattr(bench, "_abundance_compare", lambda *_a, **_kw: [])
+
+    out = tmp_path / "bench_out"
+    bench.run_benchmark(tmp_path, ["samovar10"], out)
+    with (out / "summary" / "metrics.tsv").open(encoding="utf-8") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        assert reader.fieldnames is not None
+        assert "jaccard" in reader.fieldnames
+        written = list(reader)
+    assert len(written) == 2
+    by_hyp = {r["hypothesis"]: float(r["jaccard"]) for r in written}
+    assert by_hyp == {"initial_colouring": pytest.approx(0.25), "probability_sum": pytest.approx(0.5)}
