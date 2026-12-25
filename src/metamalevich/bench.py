@@ -341,6 +341,7 @@ def load_truth_abundance(
                     {
                         "truth_abundance_source": str(manifest_rel),
                         "truth_abundance_kind": "per_read_taxon_id",
+                        "truth_source": "realized",
                     },
                 )
             if "genome_id" in rows[0] and "read_file" in rows[0]:
@@ -352,6 +353,7 @@ def load_truth_abundance(
                     {
                         "truth_abundance_source": str(manifest_rel),
                         "truth_abundance_kind": "per_genome_fastq_bases",
+                        "truth_source": "realized",
                     },
                 )
             raise ValueError(
@@ -363,6 +365,7 @@ def load_truth_abundance(
         {
             "truth_abundance_source": str(abundance_rel),
             "truth_abundance_kind": "genome_abundance",
+            "truth_source": "requested",
         },
     )
 
@@ -800,10 +803,16 @@ def _write_hypothesis(
     scored_truth = {node_id: node_truth[node_id] for node_id in scored_nodes}
     classification = classification_scores(scored_nodes, scored_truth)
     predicted = _relative_from_profile(rows, float(summary["unclassified_fraction"]))
-    abundance = abundance_scores(predicted, truth_abundance)
+    truth_kind = (truth_abundance_meta or {}).get("truth_abundance_kind", "genome_abundance")
+    truth_source = (truth_abundance_meta or {}).get(
+        "truth_source",
+        "realized" if truth_kind in {"per_read_taxon_id", "per_genome_fastq_bases"} else "requested",
+    )
+    abundance = abundance_scores(predicted, truth_abundance, truth_source=truth_source)
     metrics = {
         "dataset": dataset,
         "hypothesis": hypothesis,
+        "truth_source": abundance["truth_source"],
         "l1": abundance["l1"],
         "bray_curtis": abundance["bray_curtis"],
         "pearson": abundance["pearson"],
@@ -865,7 +874,8 @@ def _write_hypothesis(
         "abundance_weight": "node_length",
         "coverage": "unused; relative abundance is the share of contig bases",
         "truth_abundance_source": (truth_abundance_meta or {}).get("truth_abundance_source", spec["abundance"]),
-        "truth_abundance_kind": (truth_abundance_meta or {}).get("truth_abundance_kind", "genome_abundance"),
+        "truth_abundance_kind": truth_kind,
+        "truth_source": truth_source,
         "software_version": __version__,
         "graph_note": spec["graph_note"],
         "tocumg": tocumg,
@@ -879,6 +889,32 @@ def _write_hypothesis(
         encoding="utf-8",
     )
     return metrics
+
+
+SUMMARY_METRIC_COLUMNS = [
+    "dataset",
+    "hypothesis",
+    "truth_source",
+    "l1",
+    "bray_curtis",
+    "pearson",
+    "spearman",
+    "jaccard",
+    "precision",
+    "recall",
+    "f1",
+    "accuracy",
+    "false_positive_rate",
+    "neighbour_agreement",
+    "unclassified_fraction",
+]
+
+
+def _write_summary_metrics(summary_dir: Path, rows: list[dict]) -> Path:
+    summary_dir.mkdir(parents=True, exist_ok=True)
+    path = summary_dir / "metrics.tsv"
+    write_tsv(path, rows, SUMMARY_METRIC_COLUMNS)
+    return path
 
 
 def run_benchmark(
@@ -903,24 +939,7 @@ def run_benchmark(
             raise KeyError(f"unknown dataset: {name}")
         rows.extend(run_dataset(data_root, name, intermediate=intermediate, benchmark=output, max_nodes=max_nodes))
     summary = output / "summary"
-    summary.mkdir(parents=True, exist_ok=True)
-    columns = [
-        "dataset",
-        "hypothesis",
-        "l1",
-        "bray_curtis",
-        "pearson",
-        "spearman",
-        "jaccard",
-        "precision",
-        "recall",
-        "f1",
-        "accuracy",
-        "false_positive_rate",
-        "neighbour_agreement",
-        "unclassified_fraction",
-    ]
-    write_tsv(summary / "metrics.tsv", rows, columns)
+    _write_summary_metrics(summary, rows)
     write_summary_charts(rows, summary)
     compare = _abundance_compare(data_root, output, datasets)
     if compare:

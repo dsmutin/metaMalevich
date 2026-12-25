@@ -141,6 +141,7 @@ def test_load_truth_abundance_prefers_reads_manifest_and_records_source(tmp_path
     assert fallback_meta == {
         "truth_abundance_source": "samovar10/ground_truth/genome_to_taxonomy.csv",
         "truth_abundance_kind": "genome_abundance",
+        "truth_source": "requested",
     }
 
     reads_dir = tmp_path / "samovar10" / "reads"
@@ -155,6 +156,7 @@ def test_load_truth_abundance_prefers_reads_manifest_and_records_source(tmp_path
     assert read_meta == {
         "truth_abundance_source": "samovar10/reads/simulation_manifest.tsv",
         "truth_abundance_kind": "per_read_taxon_id",
+        "truth_source": "realized",
     }
 
     out = tmp_path / "bench"
@@ -209,6 +211,7 @@ def test_load_truth_abundance_counts_samovar10_genome_fastq_bases(tmp_path: Path
     assert meta == {
         "truth_abundance_source": "samovar10/reads/simulation_manifest.tsv",
         "truth_abundance_kind": "per_genome_fastq_bases",
+        "truth_source": "realized",
     }
     (reads_dir / "g22.fastq").unlink()
     with pytest.raises(ValueError, match="missing or empty"):
@@ -344,3 +347,184 @@ def test_run_benchmark_writes_jaccard_column_in_summary_metrics_tsv(
     assert len(written) == 2
     by_hyp = {r["hypothesis"]: float(r["jaccard"]) for r in written}
     assert by_hyp == {"initial_colouring": pytest.approx(0.25), "probability_sum": pytest.approx(0.5)}
+
+
+@pytest.mark.mandatory
+def test_abundance_scores_profiling_truth_and_truth_source(tmp_path: Path):
+    from metamalevich.evaluate import (
+        ProfilingTruth,
+        TRUTH_SOURCES,
+        abundance_scores,
+        compare_requested_vs_realized,
+        realized_truth_from_read_metadata,
+        requested_truth_from_counts,
+        score_profiling,
+    )
+    from metametro.errors import ContractError
+
+    assert TRUTH_SOURCES == ("requested", "realized")
+
+    # Plain dict keeps backward-compatible keys (no truth_source)
+    plain = abundance_scores({10: 0.7, 20: 0.3}, {10: 0.7, 20: 0.3})
+    assert "truth_source" not in plain
+    assert plain["l1"] == pytest.approx(0.0)
+    assert plain["jaccard"] == pytest.approx(1.0)
+
+    # Explicit truth_source delegates to score_profiling
+    req = requested_truth_from_counts({10: 70, 20: 30}, rank="species", origin="abundance.csv")
+    assert isinstance(req, ProfilingTruth)
+    assert req.source == "requested"
+    scored_req = abundance_scores({10: 0.7, 20: 0.3}, req)
+    assert scored_req["truth_source"] == "requested"
+    assert scored_req["truth_rank"] == "species"
+    assert scored_req["truth_origin"] == "abundance.csv"
+    assert scored_req["l1"] == pytest.approx(0.0)
+    # minimum is forwarded to score_profiling (M11)
+    scored_min = abundance_scores({10: 0.7, 20: 0.3}, req, minimum=0.4)
+    assert scored_min["jaccard"] == pytest.approx(1.0)
+    scored_min_mismatch = abundance_scores({10: 0.7, 20: 0.3}, requested_truth_from_counts({10: 55, 20: 45}), minimum=0.4)
+    assert scored_min_mismatch["jaccard"] == pytest.approx(0.5)
+
+    scored_kw = abundance_scores({10: 0.5, 20: 0.5}, {10: 0.7, 20: 0.3}, truth_source="realized")
+    assert scored_kw["truth_source"] == "realized"
+    assert scored_kw["l1"] == pytest.approx(0.4)
+
+    # Conflicting truth_source or invalid truth_source raises ContractError
+    with pytest.raises(ContractError):
+        abundance_scores({10: 1.0}, req, truth_source="realized")
+    with pytest.raises(ContractError):
+        abundance_scores({10: 1.0}, {10: 1.0}, truth_source="synthetic")
+
+    # Realized truth from read metadata + requested vs realized comparison
+    truth_tsv = tmp_path / "read_to_genome.tsv"
+    truth_tsv.write_text(
+        "read_id\tgenome_id\tsample_id\tambiguous\n"
+        "r1\tg1\ts1\t0\n"
+        "r2\tg1\ts1\t0\n"
+        "r3\tg1\ts1\t0\n"
+        "r4\tg2\ts1\t0\n",
+        encoding="utf-8",
+    )
+    real = realized_truth_from_read_metadata(truth_tsv, {"g1": 10, "g2": 20}, origin="read_to_genome.tsv")
+    assert real.source == "realized"
+    assert real.total_fragments == 4
+    assert real.ambiguous_skipped == 0
+    assert real.abundances[10] == pytest.approx(0.75)
+    assert real.abundances[20] == pytest.approx(0.25)
+
+    diff = compare_requested_vs_realized(req, real)
+    assert diff["l1"] == pytest.approx(0.10)
+    assert score_profiling({10: 0.75, 20: 0.25}, real)["l1"] == pytest.approx(0.0)
+
+
+@pytest.mark.mandatory
+def test_bench_write_hypothesis_records_truth_source(tmp_path: Path):
+    from metamalevich.bench import _write_hypothesis
+    import yaml
+    from metamalevich.taxonomy import Taxon, Taxonomy
+
+    read_yaml = lambda p: yaml.safe_load(p.read_text(encoding="utf-8"))
+    taxonomy = Taxonomy(
+        [
+            Taxon(1, None, "R", "root", "ncbi", "test"),
+            Taxon(10, 1, "S", "Species A", "ncbi", "test"),
+            Taxon(20, 1, "S", "Species B", "ncbi", "test"),
+        ],
+        source="ncbi",
+        version="test",
+    )
+    spec = {
+        "abundance": "abundance.csv",
+        "genome_to_taxonomy": "g2t.csv",
+        "truth_gfa": "truth.gfa",
+        "kraken2": "kraken2.output",
+        "report": "kraken2.report",
+        "graph_note": "synthetic test",
+    }
+    report_path = tmp_path / "report.tsv"
+    report_path.write_text("100.0\t1\t1\tR\t1\troot\n", encoding="utf-8")
+
+    res_real = tmp_path / "bench_realized"
+    metrics = _write_hypothesis(
+        hypothesis="hard",
+        dataset="demo",
+        distributions={"u1": {10: 1.0}, "u2": {20: 1.0}},
+        lengths={"u1": 75, "u2": 25},
+        taxonomy=taxonomy,
+        edges=[],
+        node_truth={"u1": 10, "u2": 20},
+        truth_abundance={10: 0.75, 20: 0.25},
+        truth_abundance_meta={
+            "truth_abundance_source": "reads/simulation_manifest.tsv",
+            "truth_abundance_kind": "per_read_taxon_id",
+            "truth_source": "realized",
+        },
+        benchmark=res_real,
+        spec=spec,
+        tocumg={"dir": "tocumg", "n_colours": 2},
+        report_path=report_path,
+    )
+    assert metrics["truth_source"] == "realized"
+    hyp_dir = res_real / "hard" / "demo"
+    manifest_real = read_yaml(hyp_dir / "metrics.yaml")
+    assert manifest_real["truth_source"] == "realized"
+    assert manifest_real["metrics"]["truth_source"] == "realized"
+
+    # Requested fallback when truth_source omitted in meta
+    res_req = tmp_path / "bench_requested"
+    metrics_req = _write_hypothesis(
+        hypothesis="hard",
+        dataset="demo",
+        distributions={"u1": {10: 1.0}},
+        lengths={"u1": 100},
+        taxonomy=taxonomy,
+        edges=[],
+        node_truth={"u1": 10},
+        truth_abundance={10: 1.0},
+        truth_abundance_meta={
+            "truth_abundance_source": "abundance.csv",
+            "truth_abundance_kind": "genome_abundance",
+        },
+        benchmark=res_req,
+        spec=spec,
+        tocumg={"dir": "tocumg", "n_colours": 1},
+        report_path=report_path,
+    )
+    assert metrics_req["truth_source"] == "requested"
+    hyp_req = res_req / "hard" / "demo"
+    manifest_req = read_yaml(hyp_req / "metrics.yaml")
+    assert manifest_req["truth_source"] == "requested"
+    assert manifest_req["metrics"]["truth_source"] == "requested"
+
+    # Realized fallback inferred from truth_abundance_kind when truth_source omitted (M07)
+    res_infer = tmp_path / "bench_inferred_realized"
+    metrics_inf = _write_hypothesis(
+        hypothesis="hard",
+        dataset="demo",
+        distributions={"u1": {10: 1.0}},
+        lengths={"u1": 100},
+        taxonomy=taxonomy,
+        edges=[],
+        node_truth={"u1": 10},
+        truth_abundance={10: 1.0},
+        truth_abundance_meta={
+            "truth_abundance_source": "reads/simulation_manifest.tsv",
+            "truth_abundance_kind": "per_read_taxon_id",
+        },
+        benchmark=res_infer,
+        spec=spec,
+        tocumg={"dir": "tocumg", "n_colours": 1},
+        report_path=report_path,
+    )
+    assert metrics_inf["truth_source"] == "realized"
+
+    # summary/metrics.tsv includes truth_source column and values (M04)
+    from metamalevich.bench import _write_summary_metrics
+    import csv
+    _write_summary_metrics(res_real / "summary", [metrics, metrics_req])
+    summary_tsv = res_real / "summary" / "metrics.tsv"
+    with summary_tsv.open("r", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        assert "truth_source" in (reader.fieldnames or [])
+        rows = list(reader)
+    assert [r["truth_source"] for r in rows] == ["realized", "requested"]

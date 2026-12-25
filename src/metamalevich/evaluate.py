@@ -2,8 +2,16 @@
 
 from __future__ import annotations
 
-from metametro.bench.scoring import abundance_scores as _metametro_abundance_scores
-from metametro.bench.scoring import jaccard
+from metametro.bench.scoring import (
+    ProfilingTruth,
+    TRUTH_SOURCES,
+    abundance_scores as _metametro_abundance_scores,
+    compare_requested_vs_realized,
+    jaccard,
+    realized_truth_from_read_metadata,
+    requested_truth_from_counts,
+    score_profiling,
+)
 
 from metamalevich.resolve import argmax_taxon
 from metamalevich.taxonomy import Taxonomy, rank_key
@@ -77,18 +85,23 @@ def classification_scores(
 
 def abundance_scores(
     predicted: dict[int, float],
-    truth: dict[int, float],
+    truth: ProfilingTruth | dict[int, float],
     *,
     minimum: float = 0.0,
-) -> dict[str, float | None]:
-    """Unified profiling metrics delegated to ``metametro.bench.scoring.abundance_scores``.
+    truth_source: str | None = None,
+) -> dict[str, float | str | None]:
+    """Unified profiling metrics delegated to ``metametro.bench.scoring``.
 
-    ``truth`` is rescaled to sum to 1. ``predicted`` is used as given, so an
-    unclassified fraction that was left out of the taxon rows must already be
-    included (taxon 0) if it should affect L1. Returns ``l1``, ``bray_curtis``,
-    ``pearson``, ``spearman``, ``r2``, ``presence_f1``, ``presence_precision``,
-    ``presence_recall``, and ``jaccard``.
+    ``truth`` may be a plain ``dict[int, float]`` (rescaled to sum to 1) or a
+    ``ProfilingTruth`` carrying explicit ``source`` (``"requested"`` or
+    ``"realized"``). When a ``ProfilingTruth`` or ``truth_source`` is supplied,
+    scoring delegates to ``metametro.bench.scoring.score_profiling`` and returns
+    ``truth_source``, ``truth_rank``, and ``truth_origin`` alongside ``l1``,
+    ``bray_curtis``, ``pearson``, ``spearman``, ``r2``, ``presence_f1``,
+    ``presence_precision``, ``presence_recall``, and ``jaccard``.
     """
+    if isinstance(truth, ProfilingTruth) or truth_source is not None:
+        return score_profiling(predicted, truth, minimum=minimum, truth_source=truth_source)
     return _metametro_abundance_scores(predicted, truth, minimum=minimum)
 
 
