@@ -921,3 +921,123 @@ def test_realized_truth_for_bench_and_compare_truth_sources(tmp_path: Path):
 
     md = format_markdown_table(report)
     assert "Profiling truth source (`realized`): `reads/metadata.tsv`" in md
+
+
+@pytest.mark.mandatory
+def test_realized_truth_discovery_work_metadata_and_edge_cases(tmp_path: Path):
+    """#1377 B1/N3/M16-M26: work/metadata.tsv, read_to_genome fallbacks, rank rollup, and Markdown counts."""
+    from metamalevich.compare import (
+        _roll_profile_fractions,
+        compare_bench_against_kraken2,
+        format_markdown_table,
+        realized_truth_for_bench,
+    )
+    from metametro.bench.build import build
+
+    taxdump = _write_mini_taxdump(tmp_path / "taxdump")
+    tax = parse_taxdump(taxdump)
+    _, kraken_path = _write_kraken_for_bench("bubble_strain_2", tmp_path)
+
+    # 1. B1: work/metadata.tsv (NCBI-pipeline layout such as phage_10) with ambiguous=yes
+    built = build(
+        "bubble_strain_2",
+        outdir=tmp_path / "bench_work_meta",
+        kraken_output=kraken_path,
+        colourings=["kraken2"],
+    )
+    bench = built.outdir
+    for rel in ("reads/metadata.tsv", "ground_truth/read_to_genome.tsv", "reads/ground_truth/read_to_genome.tsv"):
+        p = bench / rel
+        if p.exists():
+            p.unlink()
+    (bench / "work").mkdir(exist_ok=True)
+    (bench / "work" / "metadata.tsv").write_text(
+        "read_id\tgenome_id\tsample_id\tambiguous\n"
+        "r1\tgA\ts1\tno\n"
+        "r2\tgA\ts1\tno\n"
+        "r3\tgA\ts1\tno\n"
+        "r4\tgB\ts1\tno\n"
+        "r5\tgA\ts1\tyes\n",
+        encoding="utf-8",
+    )
+    (bench / "ground_truth").mkdir(exist_ok=True)
+    (bench / "ground_truth" / "taxon_values.tsv").write_text(
+        "genome_id\ttaxid\n"
+        "gA\t562\n"
+        "gB\t573\n",
+        encoding="utf-8",
+    )
+
+    # N3: rank specified without taxonomy or nodes_dmp raises ValueError
+    with pytest.raises(ValueError, match="rank rollup requires"):
+        realized_truth_for_bench(bench, rank="genus")
+
+    real_work = realized_truth_for_bench(bench, taxonomy=tax, rank="species")
+    assert real_work is not None
+    assert real_work.origin == "work/metadata.tsv"
+    assert real_work.total_fragments == 4
+    assert real_work.ambiguous_skipped == 1
+    assert real_work.abundances == {562: pytest.approx(0.75), 573: pytest.approx(0.25)}
+
+    # compare_bench_against_kraken2 with rank="species" uses species rank (kills M20) and exact scores (kills M19)
+    report_sp = compare_bench_against_kraken2(
+        bench,
+        tax,
+        kraken_output=kraken_path,
+        workdir=tmp_path / "work_sp",
+        resolvers=("hard",),
+        colouring_sets=(("kraken2",),),
+        rank="species",
+    )
+    assert report_sp["truth_sources"]["realized"] == {
+        "source": "realized",
+        "rank": "species",
+        "origin": "work/metadata.tsv",
+        "total_fragments": 4,
+        "ambiguous_skipped": 1,
+    }
+    for row in report_sp["rows"]:
+        assert row["realized_profile_scores"]["truth_rank"] == "species"
+    # M16: Markdown line distinguishes total_fragments (4) and ambiguous_skipped (1)
+    md = format_markdown_table(report_sp)
+    assert "Profiling truth source (`realized`): `work/metadata.tsv` (rank `species`, 4 fragments, 1 ambiguous skipped)." in md
+
+    # Compare rank="genus" rolls predicted profile to genus and changes realized L1 vs unrolled species (kills M19)
+    report_ge = compare_bench_against_kraken2(
+        bench,
+        tax,
+        kraken_output=kraken_path,
+        workdir=tmp_path / "work_ge",
+        resolvers=("hard",),
+        colouring_sets=(("kraken2",),),
+        rank="genus",
+    )
+    assert report_ge["truth_sources"]["realized"]["rank"] == "genus"
+    base_ge = next(r for r in report_ge["rows"] if r["is_baseline"])
+    expected_pred_ge = _roll_profile_fractions(base_ge["profile_fractions"], tax, "genus")
+    from metametro.bench.scoring import score_profiling
+    real_ge = realized_truth_for_bench(bench, taxonomy=tax, rank="genus")
+    expected_scores = score_profiling(expected_pred_ge, real_ge, truth_source="realized")
+    assert base_ge["realized_profile_scores"]["l1"] == pytest.approx(expected_scores["l1"])
+    assert base_ge["realized_profile_scores"]["jaccard"] == pytest.approx(expected_scores["jaccard"])
+    # Unrolled species profile has 0 overlap with genus taxids (561, 570) -> L1 == 2.0 != rolled L1
+    raw_species_l1 = score_profiling({int(k): float(v) for k, v in base_ge["profile_fractions"].items()}, real_ge)["l1"]
+    assert base_ge["realized_profile_scores"]["l1"] < raw_species_l1
+
+    # 2. M17 & M18: auto-discovery of ground_truth/read_to_genome.tsv and reads/ground_truth/read_to_genome.tsv
+    (bench / "work" / "metadata.tsv").unlink()
+    gt_r2g = bench / "ground_truth" / "read_to_genome.tsv"
+    gt_r2g.write_text("read_id\tgenome_id\tsample_id\tambiguous\nr1\tgA\ts1\tno\n", encoding="utf-8")
+    real_gt = realized_truth_for_bench(bench, taxonomy=tax, rank="species")
+    assert real_gt is not None and real_gt.origin == "ground_truth/read_to_genome.tsv"
+
+    gt_r2g.unlink()
+    (bench / "reads" / "ground_truth").mkdir(parents=True, exist_ok=True)
+    rg_r2g = bench / "reads" / "ground_truth" / "read_to_genome.tsv"
+    rg_r2g.write_text("read_id\tgenome_id\tsample_id\tambiguous\nr1\tgB\ts1\tno\n", encoding="utf-8")
+    real_rg = realized_truth_for_bench(bench, taxonomy=tax, rank="species")
+    assert real_rg is not None and real_rg.origin == "reads/ground_truth/read_to_genome.tsv"
+
+    # 3. M25 & M26: _roll_profile_fractions maps missing ancestor to 0 and drops non-positive fractions
+    rolled = _roll_profile_fractions({"562": 0.6, "1": 0.4, "573": 0.0, "564": -0.1}, tax, "genus")
+    assert rolled == {561: pytest.approx(0.6), 0: pytest.approx(0.4)}

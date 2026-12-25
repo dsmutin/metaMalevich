@@ -139,8 +139,14 @@ _NCBI_RANK_TO_SHORT = {
 
 
 def _find_read_metadata(bench_dir: Path) -> Path | None:
-    """Locate a MetaMetro read metadata table, preferring ``reads/metadata.tsv``."""
+    """Locate a MetaMetro read metadata table for realized profiling truth.
+
+    Search order: ``work/metadata.tsv`` (NCBI-pipeline benches such as
+    ``phage_10``), ``reads/metadata.tsv``, ``ground_truth/read_to_genome.tsv``,
+    ``reads/ground_truth/read_to_genome.tsv``.
+    """
     for rel in (
+        Path("work") / "metadata.tsv",
         Path("reads") / "metadata.tsv",
         Path("ground_truth") / "read_to_genome.tsv",
         Path("reads") / "ground_truth" / "read_to_genome.tsv",
@@ -193,6 +199,8 @@ def realized_truth_for_bench(
             parents, ranks_map = load_taxdump_nodes(nodes_path)
         elif taxonomy is not None:
             parents, ranks_map = _taxonomy_to_parents_ranks(taxonomy)
+        else:
+            raise ValueError("rank rollup requires nodes_dmp or taxonomy; pass rank=None for exact taxids")
 
     try:
         origin = str(r2g_path.relative_to(bench_path))
@@ -635,7 +643,7 @@ def compare_bench_against_kraken2(
                 rank=None,
             )
         except ContractError as exc:
-            if read_to_genome is not None and "missing required metadata columns" not in str(exc):
+            if "missing required metadata columns" not in str(exc):
                 raise
             realized_truth = None
 

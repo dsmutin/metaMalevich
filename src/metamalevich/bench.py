@@ -891,6 +891,32 @@ def _write_hypothesis(
     return metrics
 
 
+SUMMARY_METRIC_COLUMNS = [
+    "dataset",
+    "hypothesis",
+    "truth_source",
+    "l1",
+    "bray_curtis",
+    "pearson",
+    "spearman",
+    "jaccard",
+    "precision",
+    "recall",
+    "f1",
+    "accuracy",
+    "false_positive_rate",
+    "neighbour_agreement",
+    "unclassified_fraction",
+]
+
+
+def _write_summary_metrics(summary_dir: Path, rows: list[dict]) -> Path:
+    summary_dir.mkdir(parents=True, exist_ok=True)
+    path = summary_dir / "metrics.tsv"
+    write_tsv(path, rows, SUMMARY_METRIC_COLUMNS)
+    return path
+
+
 def run_benchmark(
     data_root: Path,
     datasets: list[str],
@@ -913,25 +939,7 @@ def run_benchmark(
             raise KeyError(f"unknown dataset: {name}")
         rows.extend(run_dataset(data_root, name, intermediate=intermediate, benchmark=output, max_nodes=max_nodes))
     summary = output / "summary"
-    summary.mkdir(parents=True, exist_ok=True)
-    columns = [
-        "dataset",
-        "hypothesis",
-        "truth_source",
-        "l1",
-        "bray_curtis",
-        "pearson",
-        "spearman",
-        "jaccard",
-        "precision",
-        "recall",
-        "f1",
-        "accuracy",
-        "false_positive_rate",
-        "neighbour_agreement",
-        "unclassified_fraction",
-    ]
-    write_tsv(summary / "metrics.tsv", rows, columns)
+    _write_summary_metrics(summary, rows)
     write_summary_charts(rows, summary)
     compare = _abundance_compare(data_root, output, datasets)
     if compare:

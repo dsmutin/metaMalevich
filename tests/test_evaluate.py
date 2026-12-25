@@ -379,6 +379,11 @@ def test_abundance_scores_profiling_truth_and_truth_source(tmp_path: Path):
     assert scored_req["truth_rank"] == "species"
     assert scored_req["truth_origin"] == "abundance.csv"
     assert scored_req["l1"] == pytest.approx(0.0)
+    # minimum is forwarded to score_profiling (M11)
+    scored_min = abundance_scores({10: 0.7, 20: 0.3}, req, minimum=0.4)
+    assert scored_min["jaccard"] == pytest.approx(1.0)
+    scored_min_mismatch = abundance_scores({10: 0.7, 20: 0.3}, requested_truth_from_counts({10: 55, 20: 45}), minimum=0.4)
+    assert scored_min_mismatch["jaccard"] == pytest.approx(0.5)
 
     scored_kw = abundance_scores({10: 0.5, 20: 0.5}, {10: 0.7, 20: 0.3}, truth_source="realized")
     assert scored_kw["truth_source"] == "realized"
@@ -490,3 +495,36 @@ def test_bench_write_hypothesis_records_truth_source(tmp_path: Path):
     manifest_req = read_yaml(hyp_req / "metrics.yaml")
     assert manifest_req["truth_source"] == "requested"
     assert manifest_req["metrics"]["truth_source"] == "requested"
+
+    # Realized fallback inferred from truth_abundance_kind when truth_source omitted (M07)
+    res_infer = tmp_path / "bench_inferred_realized"
+    metrics_inf = _write_hypothesis(
+        hypothesis="hard",
+        dataset="demo",
+        distributions={"u1": {10: 1.0}},
+        lengths={"u1": 100},
+        taxonomy=taxonomy,
+        edges=[],
+        node_truth={"u1": 10},
+        truth_abundance={10: 1.0},
+        truth_abundance_meta={
+            "truth_abundance_source": "reads/simulation_manifest.tsv",
+            "truth_abundance_kind": "per_read_taxon_id",
+        },
+        benchmark=res_infer,
+        spec=spec,
+        tocumg={"dir": "tocumg", "n_colours": 1},
+        report_path=report_path,
+    )
+    assert metrics_inf["truth_source"] == "realized"
+
+    # summary/metrics.tsv includes truth_source column and values (M04)
+    from metamalevich.bench import _write_summary_metrics
+    import csv
+    _write_summary_metrics(res_real / "summary", [metrics, metrics_req])
+    summary_tsv = res_real / "summary" / "metrics.tsv"
+    with summary_tsv.open("r", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        assert "truth_source" in (reader.fieldnames or [])
+        rows = list(reader)
+    assert [r["truth_source"] for r in rows] == ["realized", "requested"]
