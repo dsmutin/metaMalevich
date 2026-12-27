@@ -64,8 +64,8 @@ def profile_nodes(
         if length < 0:
             raise ValueError(f"negative length for {node_id}")
         cov = float(node_coverage.get(node_id, 1.0)) if node_coverage is not None else 1.0
-        if cov < 0:
-            raise ValueError(f"negative coverage for {node_id}")
+        if not math.isfinite(cov) or cov < 0:
+            raise ValueError(f"invalid coverage for {node_id}: {cov}")
         weight = float(length) * cov
         n_reads = float(node_reads.get(node_id, 0.0)) if node_reads is not None else 0.0
         if n_reads < 0:
@@ -134,6 +134,6 @@ def profile_nodes(
         "unclassified_reads": unclassified_reads,
         "unclassified_fraction": unclassified_bases / denominator if total_length else 0.0,
         "read_weight": "node_reads" if node_reads is not None else "unused",
-        "weight": "node_length",
+        "weight": "node_length * coverage" if node_coverage is not None else "node_length",
     }
     return rows, summary

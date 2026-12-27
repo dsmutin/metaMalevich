@@ -132,9 +132,9 @@ HYPOTHESIS_PARAMETERS = {
     "coverage_weighted": {
         "graph": False,
         "abundance_weight": "node_length * coverage",
-        "coverage_source": "node_reads / node_length (1.0 fallback)",
+        "coverage_source": "node_reads / node_length (0.0 for uncovered contigs when reads map; node_length fallback when all zero)",
     },
-    "composition_genus": {"graph": False, "k": 4, "min_sim": 0.0, "donor": "nearest labelled 4-mer"},
+    "composition_genus": {"graph": False, "k": 4, "min_sim": 0.0, "rank": "G", "donor": "nearest genus-labelled 4-mer"},
 }
 
 PROFILE_COLUMNS = [
@@ -617,10 +617,11 @@ def run_dataset(
         **decision_variants(evidence, edges, taxonomy, calls, lengths),
     }
     sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
-    initial_labels = {
-        node_id: (next(iter(dist)) if dist else 0) for node_id, dist in calls_dist.items()
+    genus_labels = {
+        node_id: (taxonomy.ancestor_at_rank(next(iter(dist)), "G") or 0) if dist else 0
+        for node_id, dist in calls_dist.items()
     }
-    comp_labels = composition_genus_graph(sequences, initial_labels, min_sim=0.0)
+    comp_labels = composition_genus_graph(sequences, genus_labels, min_sim=0.0)
     comp_dist = {
         node_id: ({taxon_id: 1.0} if taxon_id > 0 else {})
         for node_id, taxon_id in comp_labels.items()
@@ -667,14 +668,21 @@ def run_dataset(
     if missing_reads:
         raise FileNotFoundError(f"{name}: missing read files: {', '.join(missing_reads)}")
     node_reads, unmapped_reads = map_reads_minimap2(fasta, read_files)
-    node_coverage = {
-        node_id: (
-            (node_reads[node_id] / lengths[node_id])
-            if (node_reads is not None and node_reads.get(node_id, 0.0) > 0.0 and lengths[node_id] > 0)
-            else 1.0
-        )
-        for node_id in lengths
-    }
+    has_mapped_reads = node_reads is not None and any(
+        float(node_reads.get(node_id, 0.0)) > 0.0 for node_id in lengths
+    )
+    node_coverage: dict[str, float] | None = (
+        {
+            node_id: (
+                float(node_reads.get(node_id, 0.0)) / lengths[node_id]
+                if lengths[node_id] > 0
+                else 0.0
+            )
+            for node_id in lengths
+        }
+        if has_mapped_reads and node_reads is not None
+        else None
+    )
 
     metric_rows = []
     for hypothesis in HYPOTHESES:
@@ -905,7 +913,7 @@ def _write_hypothesis(
         ),
         "abundance_weight": "node_length * coverage" if node_coverage is not None else "node_length",
         "coverage": (
-            "node_reads / node_length (1.0 fallback for zero-read contigs)"
+            "node_reads / node_length (0.0 for uncovered contigs)"
             if node_coverage is not None
             else "unused; relative abundance is the share of contig bases"
         ),
