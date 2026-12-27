@@ -9,6 +9,7 @@ not in the bundle, so edge ids here are new and are not joined to
 from __future__ import annotations
 
 from metamalevich.colourings_used import describe_taxon_palette
+from metamalevich.composition_genus import composition_genus_graph
 
 import math
 
@@ -73,6 +74,8 @@ ABUNDANCE_CHART_HYPOTHESES = (
     "cut_then_leak",
     "genus_plurality",
     "margin_mixture",
+    "coverage_weighted",
+    "composition_genus",
 )
 
 HYPOTHESES = (
@@ -93,6 +96,8 @@ HYPOTHESES = (
     "cut_then_leak",
     "genus_plurality",
     "margin_mixture",
+    "coverage_weighted",
+    "composition_genus",
 )
 
 # Parameters recorded in each hypothesis manifest. Graph-free methods keep
@@ -124,6 +129,12 @@ HYPOTHESIS_PARAMETERS = {
     "cut_then_leak": {"graph": "contig", "confident": 0.8, "decay": 0.5, "iterations": 4},
     "genus_plurality": {"graph": False, "confident": 0.9, "uncertain": 0.5, "prior": "genus plurality"},
     "margin_mixture": {"graph": False, "margin": 0.4, "argmax": "preserved"},
+    "coverage_weighted": {
+        "graph": False,
+        "abundance_weight": "node_length * coverage",
+        "coverage_source": "node_reads / node_length (1.0 fallback)",
+    },
+    "composition_genus": {"graph": False, "k": 4, "min_sim": 0.0, "donor": "nearest labelled 4-mer"},
 }
 
 PROFILE_COLUMNS = [
@@ -605,14 +616,24 @@ def run_dataset(
         **graph_variants(evidence, edges),
         **decision_variants(evidence, edges, taxonomy, calls, lengths),
     }
+    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
+    initial_labels = {
+        node_id: (next(iter(dist)) if dist else 0) for node_id, dist in calls_dist.items()
+    }
+    comp_labels = composition_genus_graph(sequences, initial_labels, min_sim=0.0)
+    comp_dist = {
+        node_id: ({taxon_id: 1.0} if taxon_id > 0 else {})
+        for node_id, taxon_id in comp_labels.items()
+    }
     resolved = {
         "initial_colouring": hard_assignment(calls_dist),
         "probability_sum": evidence,
         "lca": lca_dist,
+        "coverage_weighted": evidence,
+        "composition_genus": comp_dist,
         **graph_methods,
     }
     _write_evidence_tables(work, evidence, raw_counts, edge_dist, taxonomy)
-    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
     node_taxa = {node_id: [taxon_id for taxon_id in dist if taxon_id != 0] for node_id, dist in evidence.items()}
     edge_taxa = {edge_id: [taxon_id for taxon_id in dist if taxon_id != 0] for edge_id, dist in edge_dist.items()}
     tocumg = export_tocumg(
@@ -646,6 +667,14 @@ def run_dataset(
     if missing_reads:
         raise FileNotFoundError(f"{name}: missing read files: {', '.join(missing_reads)}")
     node_reads, unmapped_reads = map_reads_minimap2(fasta, read_files)
+    node_coverage = {
+        node_id: (
+            (node_reads[node_id] / lengths[node_id])
+            if (node_reads is not None and node_reads.get(node_id, 0.0) > 0.0 and lengths[node_id] > 0)
+            else 1.0
+        )
+        for node_id in lengths
+    }
 
     metric_rows = []
     for hypothesis in HYPOTHESES:
@@ -666,6 +695,7 @@ def run_dataset(
                 report_path=report_path,
                 node_reads=node_reads,
                 unmapped_reads=unmapped_reads,
+                node_coverage=node_coverage if hypothesis == "coverage_weighted" else None,
             )
         )
     return metric_rows
@@ -791,6 +821,7 @@ def _write_hypothesis(
     report_path: Path,
     node_reads: dict[str, float] | None = None,
     unmapped_reads: float = 0.0,
+    node_coverage: dict[str, float] | None = None,
 ) -> dict:
     rows, summary = profile_nodes(
         distributions,
@@ -798,6 +829,7 @@ def _write_hypothesis(
         taxonomy,
         node_reads=node_reads,
         unmapped_reads=unmapped_reads,
+        node_coverage=node_coverage,
     )
     scored_nodes = {node_id: dist for node_id, dist in distributions.items() if node_id in node_truth}
     scored_truth = {node_id: node_truth[node_id] for node_id in scored_nodes}
@@ -871,8 +903,12 @@ def _write_hypothesis(
             if node_reads is not None
             else "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle"
         ),
-        "abundance_weight": "node_length",
-        "coverage": "unused; relative abundance is the share of contig bases",
+        "abundance_weight": "node_length * coverage" if node_coverage is not None else "node_length",
+        "coverage": (
+            "node_reads / node_length (1.0 fallback for zero-read contigs)"
+            if node_coverage is not None
+            else "unused; relative abundance is the share of contig bases"
+        ),
         "truth_abundance_source": (truth_abundance_meta or {}).get("truth_abundance_source", spec["abundance"]),
         "truth_abundance_kind": truth_kind,
         "truth_source": truth_source,

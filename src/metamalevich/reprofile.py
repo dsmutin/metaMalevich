@@ -33,6 +33,7 @@ def profile_nodes(
     *,
     node_reads: dict[str, float] | None = None,
     unmapped_reads: float = 0.0,
+    node_coverage: dict[str, float] | None = None,
 ) -> tuple[list[dict], dict]:
     """Build the abundance table and a small unclassified summary.
 
@@ -53,7 +54,7 @@ def profile_nodes(
     confidence_bases: dict[int, float] = {}
     variance: dict[int, float] = {}
     reads_by_taxon: dict[int, float] = {}
-    total_length = 0
+    total_length = 0.0
     unclassified_bases = 0.0
     if unmapped_reads < 0:
         raise ValueError(f"negative unmapped_reads: {unmapped_reads}")
@@ -62,13 +63,17 @@ def profile_nodes(
         length = int(lengths.get(node_id, 0))
         if length < 0:
             raise ValueError(f"negative length for {node_id}")
+        cov = float(node_coverage.get(node_id, 1.0)) if node_coverage is not None else 1.0
+        if cov < 0:
+            raise ValueError(f"negative coverage for {node_id}")
+        weight = float(length) * cov
         n_reads = float(node_reads.get(node_id, 0.0)) if node_reads is not None else 0.0
         if n_reads < 0:
             raise ValueError(f"negative read count for {node_id}")
-        total_length += length
+        total_length += weight
         kind = _partition(distribution)
         if kind == "unclassified" or not distribution:
-            unclassified_bases += length
+            unclassified_bases += weight
             if node_reads is not None:
                 unclassified_reads += n_reads
             continue
@@ -76,15 +81,15 @@ def profile_nodes(
         for taxon_id, prob in distribution.items():
             if prob <= 0 or taxon_id == 0:
                 continue
-            portion = prob * length
+            portion = prob * weight
             assigned += prob
             bases[taxon_id] = bases.get(taxon_id, 0.0) + portion
             if node_reads is not None:
                 reads_by_taxon[taxon_id] = reads_by_taxon.get(taxon_id, 0.0) + prob * n_reads
             confidence_mass[taxon_id] = confidence_mass.get(taxon_id, 0.0) + portion
-            confidence_bases[taxon_id] = confidence_bases.get(taxon_id, 0.0) + length
+            confidence_bases[taxon_id] = confidence_bases.get(taxon_id, 0.0) + weight
             p_clamped = min(max(prob, 0.0), 1.0)
-            variance[taxon_id] = variance.get(taxon_id, 0.0) + (length * length) * p_clamped * (1.0 - p_clamped)
+            variance[taxon_id] = variance.get(taxon_id, 0.0) + (weight * weight) * p_clamped * (1.0 - p_clamped)
             if kind == "unique":
                 unique[taxon_id] = unique.get(taxon_id, 0.0) + portion
             elif kind == "shared":
@@ -92,7 +97,7 @@ def profile_nodes(
             else:
                 ambiguous[taxon_id] = ambiguous.get(taxon_id, 0.0) + portion
         remainder = max(0.0, 1.0 - assigned)
-        unclassified_bases += remainder * length
+        unclassified_bases += remainder * weight
         if node_reads is not None:
             unclassified_reads += remainder * n_reads
     denominator = float(total_length) if total_length else 1.0
