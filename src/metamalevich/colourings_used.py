@@ -34,6 +34,8 @@ _METHODS = {
     "kraken2": "Kraken2 classification",
     "kaiju": "Kaiju classification",
     "metax": "Metax classification",
+    "functional": "Functional annotation (DIAMOND)",
+    "evidence_assembly": "Cross-assembly evidence support",
     "decaying": "decaying leak of a neighbour colour layer",
     "read_accession": "read accessions",
     "coverage": "node coverage",

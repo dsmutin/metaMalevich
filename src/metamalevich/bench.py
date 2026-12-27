@@ -9,6 +9,7 @@ not in the bundle, so edge ids here are new and are not joined to
 from __future__ import annotations
 
 from metamalevich.colourings_used import describe_taxon_palette
+from metamalevich.composition_genus import composition_genus_graph
 
 import math
 
@@ -73,6 +74,8 @@ ABUNDANCE_CHART_HYPOTHESES = (
     "cut_then_leak",
     "genus_plurality",
     "margin_mixture",
+    "coverage_weighted",
+    "composition_genus",
 )
 
 HYPOTHESES = (
@@ -93,6 +96,8 @@ HYPOTHESES = (
     "cut_then_leak",
     "genus_plurality",
     "margin_mixture",
+    "coverage_weighted",
+    "composition_genus",
 )
 
 # Parameters recorded in each hypothesis manifest. Graph-free methods keep
@@ -124,6 +129,12 @@ HYPOTHESIS_PARAMETERS = {
     "cut_then_leak": {"graph": "contig", "confident": 0.8, "decay": 0.5, "iterations": 4},
     "genus_plurality": {"graph": False, "confident": 0.9, "uncertain": 0.5, "prior": "genus plurality"},
     "margin_mixture": {"graph": False, "margin": 0.4, "argmax": "preserved"},
+    "coverage_weighted": {
+        "graph": False,
+        "abundance_weight": "node_length * coverage",
+        "coverage_source": "node_reads / node_length (0.0 for uncovered contigs when reads map; node_length fallback when all zero)",
+    },
+    "composition_genus": {"graph": False, "k": 4, "min_sim": 0.0, "rank": "G", "donor": "nearest genus-labelled 4-mer"},
 }
 
 PROFILE_COLUMNS = [
@@ -605,14 +616,25 @@ def run_dataset(
         **graph_variants(evidence, edges),
         **decision_variants(evidence, edges, taxonomy, calls, lengths),
     }
+    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
+    genus_labels = {
+        node_id: (taxonomy.ancestor_at_rank(next(iter(dist)), "G") or 0) if dist else 0
+        for node_id, dist in calls_dist.items()
+    }
+    comp_labels = composition_genus_graph(sequences, genus_labels, min_sim=0.0)
+    comp_dist = {
+        node_id: ({taxon_id: 1.0} if taxon_id > 0 else {})
+        for node_id, taxon_id in comp_labels.items()
+    }
     resolved = {
         "initial_colouring": hard_assignment(calls_dist),
         "probability_sum": evidence,
         "lca": lca_dist,
+        "coverage_weighted": evidence,
+        "composition_genus": comp_dist,
         **graph_methods,
     }
     _write_evidence_tables(work, evidence, raw_counts, edge_dist, taxonomy)
-    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
     node_taxa = {node_id: [taxon_id for taxon_id in dist if taxon_id != 0] for node_id, dist in evidence.items()}
     edge_taxa = {edge_id: [taxon_id for taxon_id in dist if taxon_id != 0] for edge_id, dist in edge_dist.items()}
     tocumg = export_tocumg(
@@ -646,6 +668,21 @@ def run_dataset(
     if missing_reads:
         raise FileNotFoundError(f"{name}: missing read files: {', '.join(missing_reads)}")
     node_reads, unmapped_reads = map_reads_minimap2(fasta, read_files)
+    has_mapped_reads = node_reads is not None and any(
+        float(node_reads.get(node_id, 0.0)) > 0.0 for node_id in lengths
+    )
+    node_coverage: dict[str, float] | None = (
+        {
+            node_id: (
+                float(node_reads.get(node_id, 0.0)) / lengths[node_id]
+                if lengths[node_id] > 0
+                else 0.0
+            )
+            for node_id in lengths
+        }
+        if has_mapped_reads and node_reads is not None
+        else None
+    )
 
     metric_rows = []
     for hypothesis in HYPOTHESES:
@@ -666,6 +703,7 @@ def run_dataset(
                 report_path=report_path,
                 node_reads=node_reads,
                 unmapped_reads=unmapped_reads,
+                node_coverage=node_coverage if hypothesis == "coverage_weighted" else None,
             )
         )
     return metric_rows
@@ -791,6 +829,7 @@ def _write_hypothesis(
     report_path: Path,
     node_reads: dict[str, float] | None = None,
     unmapped_reads: float = 0.0,
+    node_coverage: dict[str, float] | None = None,
 ) -> dict:
     rows, summary = profile_nodes(
         distributions,
@@ -798,9 +837,23 @@ def _write_hypothesis(
         taxonomy,
         node_reads=node_reads,
         unmapped_reads=unmapped_reads,
+        node_coverage=node_coverage,
     )
-    scored_nodes = {node_id: dist for node_id, dist in distributions.items() if node_id in node_truth}
-    scored_truth = {node_id: node_truth[node_id] for node_id in scored_nodes}
+    eval_rank = "G" if hypothesis == "composition_genus" else "S"
+    if eval_rank == "G":
+        eval_node_truth = {
+            node_id: (taxonomy.ancestor_at_rank(tid, "G") or 0) for node_id, tid in node_truth.items()
+        }
+        eval_truth_abundance: dict[int, float] = {}
+        for tid, share in truth_abundance.items():
+            gtid = taxonomy.ancestor_at_rank(tid, "G")
+            if gtid is not None:
+                eval_truth_abundance[gtid] = eval_truth_abundance.get(gtid, 0.0) + share
+    else:
+        eval_node_truth = node_truth
+        eval_truth_abundance = truth_abundance
+    scored_nodes = {node_id: dist for node_id, dist in distributions.items() if node_id in eval_node_truth}
+    scored_truth = {node_id: eval_node_truth[node_id] for node_id in scored_nodes}
     classification = classification_scores(scored_nodes, scored_truth)
     predicted = _relative_from_profile(rows, float(summary["unclassified_fraction"]))
     truth_kind = (truth_abundance_meta or {}).get("truth_abundance_kind", "genome_abundance")
@@ -808,7 +861,7 @@ def _write_hypothesis(
         "truth_source",
         "realized" if truth_kind in {"per_read_taxon_id", "per_genome_fastq_bases"} else "requested",
     )
-    abundance = abundance_scores(predicted, truth_abundance, truth_source=truth_source)
+    abundance = abundance_scores(predicted, eval_truth_abundance, truth_source=truth_source)
     metrics = {
         "dataset": dataset,
         "hypothesis": hypothesis,
@@ -843,7 +896,7 @@ def _write_hypothesis(
                 "node_id": node_id,
                 "taxon_id": taxon_id,
                 "probability": f"{prob:.6f}",
-                "truth_taxon_id": node_truth.get(node_id, ""),
+                "truth_taxon_id": eval_node_truth.get(node_id, ""),
                 "length": lengths.get(node_id, 0),
             }
         )
@@ -862,6 +915,7 @@ def _write_hypothesis(
         "taxonomy_database_version": spec["report"],
         "classifier": "kraken2",
         "resolver": hypothesis,
+        "eval_rank": eval_rank,
         "resolver_parameters": {
             **resolver_parameters(hypothesis),
             **HYPOTHESIS_PARAMETERS.get(hypothesis, {}),
@@ -871,8 +925,12 @@ def _write_hypothesis(
             if node_reads is not None
             else "length-weighted posterior; assigned_reads is 0 because no read-to-graph map is in the bundle"
         ),
-        "abundance_weight": "node_length",
-        "coverage": "unused; relative abundance is the share of contig bases",
+        "abundance_weight": "node_length * coverage" if node_coverage is not None else "node_length",
+        "coverage": (
+            "node_reads / node_length (0.0 for uncovered contigs)"
+            if node_coverage is not None
+            else "unused; relative abundance is the share of contig bases"
+        ),
         "truth_abundance_source": (truth_abundance_meta or {}).get("truth_abundance_source", spec["abundance"]),
         "truth_abundance_kind": truth_kind,
         "truth_source": truth_source,

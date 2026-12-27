@@ -87,8 +87,10 @@ def test_hypotheses_match_committed_samovar10_benchmarks() -> None:
         for entry in bench_dir.iterdir()
         if entry.is_dir() and (entry / "samovar10" / "metrics.yaml").is_file()
     }
-    assert set(HYPOTHESES) == scored
-    assert "composition_genus" not in HYPOTHESES
+    # Legacy 0.4.1 samovar10 snapshot predates coverage_weighted (#200) and composition_genus (#206).
+    assert scored <= set(HYPOTHESES)
+    assert set(HYPOTHESES) - scored == {"coverage_weighted", "composition_genus"}
+    assert "composition_genus" in HYPOTHESES
 
 
 @pytest.mark.parametrize("method", ["hard", "probability_sum", "gated_neighbour", "bayesian_edge"])
@@ -138,6 +140,14 @@ def test_every_hypothesis_satisfies_invariant_i4(hypothesis: str) -> None:
         out = resolve(evidence, EDGES, hypothesis)
     elif hypothesis == "lca":
         out = {node: aggregate(dist, "lca", taxonomy=taxonomy) for node, dist in evidence.items()}
+    elif hypothesis == "coverage_weighted":
+        out = evidence
+    elif hypothesis == "composition_genus":
+        from metamalevich.composition_genus import composition_genus_graph
+
+        seqs = {"a": "ACGTACGTACGT", "b": "ACGTACGTACGT", "c": "TTTTCCCCGGGG"}
+        prop = composition_genus_graph(seqs, {"a": 2, "b": 0, "c": 3})
+        out = {node: ({tid: 1.0} if tid > 0 else {}) for node, tid in prop.items()}
     else:
         gv = graph_variants(evidence, EDGES)
         if hypothesis in gv:
