@@ -38,13 +38,14 @@ graph TD
 |-------|----------------|
 | Annotators alone | Kraken2 and Kaiju on the reads; contig hypotheses `initial_colouring`, `probability_sum`, `lca` |
 | Edge colour | Renormalized minimum of the endpoint distributions; `edge_union`, `bayesian_edge`, `gated_neighbour` |
-| Node k-mer composition | Canonical 4-mer cosine kNN on `samovar10`; example communities keep the MEGAHIT FASTG (`composition_genus` is a helper used only in `examples/*/ds/`, not a hypothesis in `bench.HYPOTHESES`) |
+| Node k-mer composition | Canonical 4-mer cosine kNN on `samovar10`; example communities keep the MEGAHIT FASTG (`composition_genus` is registered in `bench.HYPOTHESES` at genus rank `G` and also used in `examples/*/ds/`) |
 | Decaying neighbour signal | `leakage` |
 | Line-graph flip | `leakage_flipped`, `label_drop_flipped`, `logistic_drop_flipped` |
 | Logistic filter | `logistic_drop`, pseudo-labels from neighbour agreement |
 | Bayesian reprofile | `bayesian_edge` |
 | Further scored resolvers | `label_drop`, `confident_lock`, `unanimous_rescue`, `cut_then_leak`, `genus_plurality`, `margin_mixture` |
-| Absent | Coverage as a node colour; `composition_genus` in `bench.HYPOTHESES`; GCN, GraphSAGE, GAT; path-aware resolution; read-to-graph reassignment |
+| Coverage weighting | `coverage_weighted` registered in `bench.HYPOTHESES` (`node_length * coverage`, via `reprofile.profile_nodes`) |
+| Absent | GCN, GraphSAGE, GAT; path-aware resolution; read-to-graph reassignment |
 
 Abundance scores are required to use the taxon id assigned to each read before simulation. The `samovar10` manifest `reads/simulation_manifest.tsv` names one FASTQ per origin genome; `bench.load_truth_abundance` counts those bases and maps each `genome_id` through `ground_truth/genome_to_taxonomy.csv`. A manifest that already has a `taxon_id` column is read as one row per read. Without a manifest, abundance falls back to `genome_to_taxonomy.csv`. The active source is recorded in `metrics.yaml`. Example node F1 uses minimap2. The simulated taxon id stays out of any GCN graph and its colours; no GCN is built. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth, and that fit is not a graph colouring.
 

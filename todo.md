@@ -28,7 +28,7 @@ Current expectation of the implementation. Check a box only after mandatory test
 
 Node colours are the species k-mer distribution. Edge colours are the renormalized minimum of the two endpoints. MetaMetro stores the mask (`colour_cfa`, then `cfa_to_cdbg`). Posterior weights stay in the hypothesis tables.
 
-- [x] Bare annotators plus coverage on the node (`#200`, `CAM1-96`): `reprofile.profile_nodes(..., node_coverage=...)` and `coverage_weighted` registered in `bench.HYPOTHESES` (using `node_reads / node_length`, fallback `1.0`), verified by mandatory tests; legacy `samovar10` snapshots remain marked `legacy_snapshot: true` (`#334`).
+- [x] Bare annotators plus coverage on the node (`#200`, `CAM1-96`): `reprofile.profile_nodes(..., node_coverage=...)` and `coverage_weighted` registered in `bench.HYPOTHESES` (using `node_reads / node_length`, `0.0` for uncovered contigs when reads map, `node_length` fallback when no reads map), verified by mandatory tests; legacy `samovar10` snapshots remain marked `legacy_snapshot: true` (`#334`).
 - [x] Edge colour, and resolvers that read it: `edge_union`, `bayesian_edge`, `gated_neighbour`
 - [x] Node k-mer composition graph. `samovar10` rebuilds a canonical 4-mer cosine kNN (`top_k=8`, `min_sim=0.15`). Example communities keep the MEGAHIT FASTG as the assembler edge list; a 4-mer graph computed from those contigs is a second graph.
 - [x] `composition_genus` registered in `bench.HYPOTHESES` (`#206`, `CAM1-90`): `bench.run_dataset` invokes `composition_genus.composition_genus_graph` and writes `metrics.yaml` / `versus_initial.yaml` alongside the other hypotheses (verified by mandatory tests).

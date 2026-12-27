@@ -160,6 +160,14 @@ def test_coverage_weighted_and_composition_genus_registered_and_run(tmp_path: Pa
     assert "c2\t10\t1.000000" in comp_assignments
     assert "c2\t11\t" not in comp_assignments
 
+    comp_manifest = yaml.safe_load(
+        (benchmark_dir / "composition_genus/synth/metrics.yaml").read_text(encoding="utf-8")
+    )
+    assert comp_manifest["eval_rank"] == "G"
+    assert comp_manifest["metrics"]["accuracy"] == pytest.approx(1.0)
+    assert comp_manifest["metrics"]["f1"] == pytest.approx(1.0)
+    assert comp_manifest["metrics"]["l1"] < 2.0
+
     row_names = {r["hypothesis"] for r in rows}
     assert {"coverage_weighted", "composition_genus"}.issubset(row_names)
 
