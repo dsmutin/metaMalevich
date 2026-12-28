@@ -1,13 +1,13 @@
 # MetaMalevich <img src="metaMalevich.png" align="right" width="100" alt="MetaMalevich logo">
 
-[![Tests](https://github.com/dsmutin/metaMalevich/actions/workflows/required-tests.yml/badge.svg)](https://github.com/dsmutin/metaMalevich/actions/workflows/required-tests.yml)
+[![Tests](https://github.com/dsmutin/metaMalevich/actions/workflows/required-tests.yml/badge.svg?branch=master)](https://github.com/dsmutin/metaMalevich/actions/workflows/required-tests.yml)
 [![License](https://img.shields.io/github/license/dsmutin/metaMalevich)](LICENSE)
 
-**MetaMalevich refines taxonomic assignments on an assembly graph and estimates each taxon's share of the assembled bases.**
+**MetaMalevich combines classifier calls on an assembly graph to estimate each taxon's share of the assembled bases.**
 
-[MetaMetro](https://github.com/dsmutin/MetaMetro) supplies the graph and classifier calls. A unitig can carry several taxids. MetaMalevich combines the selected calls, uses neighbouring unitigs to revise uncertain assignments and splits each unitig's length across its predicted taxa.
+[MetaMetro](https://github.com/dsmutin/MetaMetro) supplies the graph and classifier layers. Each classifier with evidence on a unitig gets one vote. A unitig can support several taxa. By default, MetaMalevich refines uncertain calls using assembly links and weights the final probabilities by unitig length.
 
-[![Two classifiers contribute to a unitig. Neighbour evidence changes its weights before its bases enter the profile.](figures/workflow.png)](figures/workflow.svg)
+[![MetaMetro layers feed a pool of taxonomic evidence. The optional hybrid method uses sequence neighbours before profile calculation.](figures/workflow.png)](figures/workflow.svg)
 
 ## Installation
 
@@ -22,12 +22,14 @@ Run `python -m metamalevich` for a [three-node check](examples/toy/).
 
 ## Quick start
 
-Set `BENCH` to an existing MetaMetro bench directory containing Kraken2 colours.
+Set `BENCH` to a MetaMetro directory with a coloured `cdbg/`. Check which layers are available, then select the ones you want.
 
 ```bash
-metamalevich predict --metametro-bench "$BENCH" --colouring kraken2 -o profile.json
+metamalevich --metametro-bench "$BENCH"
+metamalevich predict --metametro-bench "$BENCH" \
+    --colouring kraken2 --colouring kaiju --colouring metax -o profile.json
 ```
 
-Add `--colouring metax` or `--colouring kaiju` if those layers are present. Open `profile.json` for per-unitig `assignments` and `profile_fractions`. Taxid 0 accounts for unclassified bases.
+Omit layers you do not have. In `profile.json`, `assignments` gives probabilities per unitig and `profile_fractions` gives the assembled fraction per taxid. Taxid 0 retains unclassified bases.
 
-[Commands](docs/cli.md) · [Wiki](https://github.com/dsmutin/metaMalevich/wiki) · [Manifesto](MANIFESTO.md) · [Contributing](CONTRIBUTING.md)
+[Input](https://github.com/dsmutin/metaMalevich/wiki/Pipeline) · [Prediction rules](https://github.com/dsmutin/metaMalevich/wiki/Resolution) · [Commands](docs/cli.md) · [Wiki](https://github.com/dsmutin/metaMalevich/wiki) · [Manifesto](MANIFESTO.md)
