@@ -75,7 +75,7 @@ ABUNDANCE_CHART_HYPOTHESES = (
     "genus_plurality",
     "margin_mixture",
     "coverage_weighted",
-    "composition_genus",
+    # Species scatterplots exclude genus-only estimates.
 )
 
 HYPOTHESES = (
@@ -865,6 +865,9 @@ def _write_hypothesis(
         "dataset": dataset,
         "hypothesis": hypothesis,
         "truth_source": abundance["truth_source"],
+        "eval_rank": eval_rank,
+        "r2": abundance["r2"],
+        "r2_reason": abundance.get("unavailable_reasons", {}).get("r2"),
         "l1": abundance["l1"],
         "bray_curtis": abundance["bray_curtis"],
         "pearson": abundance["pearson"],
@@ -952,6 +955,9 @@ SUMMARY_METRIC_COLUMNS = [
     "dataset",
     "hypothesis",
     "truth_source",
+    "eval_rank",
+    "r2",
+    "r2_reason",
     "l1",
     "bray_curtis",
     "pearson",
@@ -1009,15 +1015,27 @@ def run_benchmark(
 
 def compare_to_initial(rows: list[dict]) -> list[dict]:
     """A hypothesis beats the hard colouring only when both L1 and macro F1 improve."""
-    initial_l1 = {row["dataset"]: row["l1"] for row in rows if row["hypothesis"] == "initial_colouring"}
-    initial_f1 = {row["dataset"]: row["f1"] for row in rows if row["hypothesis"] == "initial_colouring"}
+    baselines = {
+        (row["dataset"], row.get("eval_rank", "S")): row
+        for row in rows if row["hypothesis"] == "initial_colouring"
+    }
     beats = []
     for row in rows:
         if row["hypothesis"] == "initial_colouring":
             continue
         dataset = row["dataset"]
-        better_l1 = row["l1"] < initial_l1[dataset]
-        old_f1 = initial_f1[dataset]
+        rank = row.get("eval_rank", "S")
+        initial = baselines.get((dataset, rank))
+        if initial is None:
+            beats.append({
+                "dataset": dataset, "hypothesis": row["hypothesis"], "eval_rank": rank,
+                "l1": row["l1"], "f1": row["f1"], "initial_l1": None, "initial_f1": None,
+                "beats_initial_l1": None, "beats_initial_f1": None, "beats_initial": None,
+                "reason": "no initial colouring at this rank",
+            })
+            continue
+        better_l1 = row["l1"] < initial["l1"]
+        old_f1 = initial["f1"]
         new_f1 = row["f1"]
         better_f1 = old_f1 is not None and new_f1 is not None and new_f1 > old_f1
         beats.append(
@@ -1026,7 +1044,8 @@ def compare_to_initial(rows: list[dict]) -> list[dict]:
                 "hypothesis": row["hypothesis"],
                 "l1": row["l1"],
                 "f1": new_f1,
-                "initial_l1": initial_l1[dataset],
+                "eval_rank": rank,
+                "initial_l1": initial["l1"],
                 "initial_f1": old_f1,
                 "beats_initial_l1": better_l1,
                 "beats_initial_f1": better_f1,

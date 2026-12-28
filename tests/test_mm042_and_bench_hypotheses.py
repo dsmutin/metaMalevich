@@ -169,6 +169,14 @@ def test_coverage_weighted_and_composition_genus_registered_and_run(tmp_path: Pa
     assert comp_manifest["metrics"]["f1"] == pytest.approx(1.0)
     assert comp_manifest["metrics"]["l1"] < 2.0
 
+    indexed = {r["hypothesis"]: r for r in rows}
+    assert indexed["composition_genus"]["eval_rank"] == "G"
+    assert "composition_genus" not in bench.ABUNDANCE_CHART_HYPOTHESES
+    assert indexed["probability_sum"]["r2"] == pytest.approx(indexed["probability_sum"]["pearson"] ** 2)
+    comparison = {r["hypothesis"]: r for r in bench.compare_to_initial(rows)}
+    assert comparison["composition_genus"]["beats_initial"] is None
+    assert comparison["composition_genus"]["reason"] == "no initial colouring at this rank"
+    assert comparison["probability_sum"]["eval_rank"] == "S"
     row_names = {r["hypothesis"] for r in rows}
     assert {"coverage_weighted", "composition_genus"}.issubset(row_names)
 

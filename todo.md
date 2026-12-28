@@ -54,3 +54,4 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 - [x] Automated guard against truth/simulated taxon id leakage into trainable model features or graph edges (`leakage_guard.require_no_truth_leakage`, `tests/test_leakage_guard.py`, #267). No GCN is built yet; `examples/low75/ds/colour_features.py` remains an exploratory DS script.
 
 - [x] Keep gold lengths out of inference and check MetaMetro 0.42.1.
+- [x] Compare within rank and report MetaMetro squared Pearson correlation.
