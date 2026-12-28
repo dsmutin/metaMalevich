@@ -1,5 +1,6 @@
 """Check the upstream community contracts used by historical comparisons."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -25,4 +26,14 @@ def test_upstream_community(alias, rank, pairs):
     rows = load_pairs(pin_dir(spec.name) / "accessions.tsv")
     assert len(rows) == pairs * 2
     assert len({row["accession"] for row in rows}) == pairs * 2
-    assert not (Path(__file__).resolve().parents[1] / "examples" / alias).exists()
+
+
+def test_only_smoke_example_is_tracked():
+    """Generated caches and local data may survive an upgrade in place."""
+    root = Path(__file__).resolve().parents[1]
+    if (root / ".git").exists():
+        paths = subprocess.check_output(["git", "ls-files", "examples/"], cwd=root, text=True).splitlines()
+    else:
+        paths = [p.relative_to(root).as_posix() for p in (root / "examples").rglob("*.py")]
+    assert "examples/toy/run.py" in paths
+    assert all(path.startswith("examples/toy/") for path in paths)
