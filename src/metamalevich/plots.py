@@ -11,7 +11,7 @@ def write_summary_charts(rows: list[dict], destination: Path) -> list[str]:
     import pandas as pd
 
     destination.mkdir(parents=True, exist_ok=True)
-    frame = pd.DataFrame(rows)
+    frame = pd.DataFrame([row for row in rows if row.get("eval_rank", "S") == "S"])
     written = []
     l1 = (
         alt.Chart(frame)
@@ -23,7 +23,7 @@ def write_summary_charts(rows: list[dict], destination: Path) -> list[str]:
             xOffset="dataset:N",
             tooltip=["dataset", "hypothesis", "l1", "f1", "accuracy"],
         )
-        .properties(title="Abundance error by colouring and resolution hypothesis", width=960, height=280)
+        .properties(title="Species abundance error by hypothesis", width=960, height=280)
     )
     f1 = (
         alt.Chart(frame)

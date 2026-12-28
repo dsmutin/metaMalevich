@@ -88,9 +88,10 @@ def test_coverage_weighted_and_composition_genus_registered_and_run(tmp_path: Pa
         f"C\tc4\t21\t{len(seq_b_long)}\t21:10\n",
         encoding="utf-8",
     )
+    # Deliberately wrong gold length must not alter the FASTA-weighted profiles.
     (data_root / "truth.csv").write_text(
         "contig_id,taxon_id,length\n"
-        f"c1,11,{len(seq_a)}\n"
+        "c1,11,99999\n"
         f"c2,11,{len(seq_a)}\n"
         f"c3,21,{len(seq_b)}\n"
         f"c4,21,{len(seq_b_long)}\n",
@@ -168,6 +169,14 @@ def test_coverage_weighted_and_composition_genus_registered_and_run(tmp_path: Pa
     assert comp_manifest["metrics"]["f1"] == pytest.approx(1.0)
     assert comp_manifest["metrics"]["l1"] < 2.0
 
+    indexed = {r["hypothesis"]: r for r in rows}
+    assert indexed["composition_genus"]["eval_rank"] == "G"
+    assert "composition_genus" not in bench.ABUNDANCE_CHART_HYPOTHESES
+    assert indexed["probability_sum"]["r2"] == pytest.approx(indexed["probability_sum"]["pearson"] ** 2)
+    comparison = {r["hypothesis"]: r for r in bench.compare_to_initial(rows)}
+    assert comparison["composition_genus"]["beats_initial"] is None
+    assert comparison["composition_genus"]["reason"] == "no initial colouring at this rank"
+    assert comparison["probability_sum"]["eval_rank"] == "S"
     row_names = {r["hypothesis"] for r in rows}
     assert {"coverage_weighted", "composition_genus"}.issubset(row_names)
 

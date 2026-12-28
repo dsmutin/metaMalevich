@@ -1,4 +1,4 @@
-"""README documents every CLI flag printed by the parser."""
+"""CLI reference documents every CLI flag printed by the parser."""
 
 from __future__ import annotations
 
@@ -13,13 +13,18 @@ pytestmark = pytest.mark.mandatory
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_readme_lists_every_cli_flag(capsys: pytest.CaptureFixture[str]) -> None:
-    """Each option string from --help appears in the README flag table."""
+def test_reference_lists_every_cli_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    """Each option string from --help appears in the linked command reference."""
     with pytest.raises(SystemExit) as caught:
         main(["--help"])
     assert caught.value.code == 0
     help_text = capsys.readouterr().out
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    with pytest.raises(SystemExit) as prediction:
+        main(["predict", "--help"])
+    assert prediction.value.code == 0
+    help_text += capsys.readouterr().out
+    assert "(docs/cli.md)" in (ROOT / "README.md").read_text(encoding="utf-8")
+    readme = (ROOT / "docs" / "cli.md").read_text(encoding="utf-8")
     flags = []
     for line in help_text.splitlines():
         stripped = line.strip()

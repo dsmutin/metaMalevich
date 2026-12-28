@@ -137,3 +137,23 @@ def profile_nodes(
         "weight": "node_length * coverage" if node_coverage is not None else "node_length",
     }
     return rows, summary
+
+
+def length_profile(
+    resolved: dict[str, dict[int, float]], lengths: dict[str, int]
+) -> dict[int, float]:
+    """Length-weighted sum of resolved distributions. Unresolved length is taxon 0."""
+    mass: dict[int, float] = {}
+    for unitig_id, length in lengths.items():
+        weights = resolved.get(unitig_id) or {}
+        total = sum(value for value in weights.values() if value > 0)
+        if total <= 0:
+            mass[0] = mass.get(0, 0.0) + length
+            continue
+        for taxon, value in weights.items():
+            if value > 0:
+                mass[taxon] = mass.get(taxon, 0.0) + length * value / total
+    grand = sum(mass.values())
+    if grand <= 0:
+        return {}
+    return {taxon: mass[taxon] / grand for taxon in sorted(mass, key=lambda key: (-mass[key], key))}

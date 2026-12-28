@@ -14,9 +14,12 @@ from metamalevich.baseline import run_pipeline
 
 def main(argv: list[str] | None = None) -> int:
     """Parse CLI arguments and run the toy pipeline or a benchmark."""
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["predict"]:
+        return _predict(argv[1:])
     parser = argparse.ArgumentParser(
         prog="metamalevich",
-        description="Improve metagenomic taxonomic re-profiling with coloured assembly graphs",
+        description="Reprofile an existing MetaMetro graph with metamalevich predict --help, or run a benchmark.",
     )
     parser.add_argument("--version", action="store_true", help="print version and exit")
     parser.add_argument("-o", "--output", default="-", help="output path or - for stdout")
@@ -198,6 +201,28 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     result = run_pipeline(None)
     _emit(json.dumps(result, indent=2), args.output)
+    return 0
+
+
+def _predict(argv: list[str]) -> int:
+    """Parse only prediction inputs, keeping builder and scoring flags out."""
+    from metametro.errors import ContractError
+    from metamalevich.predict import CLASSIFIERS, METHODS, predict
+
+    parser = argparse.ArgumentParser(prog="metamalevich predict", allow_abbrev=False)
+    parser.add_argument("--metametro-bench", type=Path, required=True, help="existing MetaMetro bench directory")
+    parser.add_argument("--colouring", choices=CLASSIFIERS, action="append", required=True,
+                        help="classifier namespace to pool, repeat once per layer")
+    parser.add_argument("--resolver", choices=METHODS, default="gated_neighbour",
+                        help="prediction rule (default: gated_neighbour)")
+    parser.add_argument("-o", "--output", default="-", help="JSON file or - for stdout")
+    args = parser.parse_args(argv)
+    try:
+        result = predict(args.metametro_bench, args.colouring, args.resolver)
+        _emit(json.dumps(result, indent=2, allow_nan=False), args.output)
+    except (ContractError, ValueError, OSError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
     return 0
 
 

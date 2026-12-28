@@ -10,6 +10,7 @@ English is required for every public function, class, module, CLI flag, data fil
 src/metamalevich/
   __init__.py, __main__.py   package version (VERSION) and module entry point
   cli.py                     CLI (`metamalevich`, `bench`, `solve`)
+  predict.py                 prediction from existing MetaMetro classifier layers
   baseline.py, toy.py        three-node toy pipeline (`status`, `ok`, `input_path`)
   bench.py                   samovar10 benchmark runner, caching, and hypothesis registry
   solve.py                   MetaMetro bench build + colouring + resolver + gold metrics
@@ -28,10 +29,10 @@ src/metamalevich/
   leakage.py, leakage_guard.py, label_drop.py, confident_lock.py, unanimous_rescue.py,
   genus_plurality.py, margin_mixture.py
                              standalone graph and decision resolvers
-  composition_genus.py       4-mer cosine genus-transfer helper (used by `examples/*/ds/`)
+  composition_genus.py       4-mer cosine genus-transfer helper (legacy bench)
 
 tests/          mandatory (`-m mandatory`) and optional pytest suites
-examples/       toy example and MetaMetro-backed community examples + `ds/` scripts
+examples/       three-node smoke test only, community pins live in MetaMetro
 cpp/            C++ sources (`kraken_count.cpp`, `kmer_knn.cpp`)
 recipe/         conda-build recipe (`meta.yaml`)
 docs/           historical audit snapshots and data-preparation reports
@@ -65,7 +66,7 @@ The same id may be attached to a contig for a node score. The attachment does no
 
 The simulated taxon id is a score label. It stays out of the graph a resolver or a GCN trains or predicts on: node features, edge features, node colours, and edge colours. A table written after inference may store the id beside the prediction. That table is not an input.
 
-On a MetaMetro CGT, colours stay on the colour mask and labels stay on `node_labels`. Colours are not copied into the feature matrix. `examples/low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth. Do not copy that supervision into the graph colouring or into a GCN.
+On a MetaMetro CGT, colours stay on the colour mask and labels stay on `node_labels`. Colours are not copied into the feature matrix. The archived `low75/ds/colour_features.py` fits a logistic model on minimap-derived genus truth. Do not copy that supervision into the graph colouring or into a GCN.
 
 ## Feature checklist (`todo.md`)
 

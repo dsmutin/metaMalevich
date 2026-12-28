@@ -75,7 +75,7 @@ ABUNDANCE_CHART_HYPOTHESES = (
     "genus_plurality",
     "margin_mixture",
     "coverage_weighted",
-    "composition_genus",
+    # Species scatterplots exclude genus-only estimates.
 )
 
 HYPOTHESES = (
@@ -588,23 +588,9 @@ def run_dataset(
     calls = {row["seq_id"]: int(row["taxon_id"]) for row in read_tsv(calls_path)}
     edges = _load_edges(edges_path)
     lengths = {row["node_id"]: int(row["length"]) for row in read_tsv(Path(str(edges_path) + ".lengths.tsv"))}
-    truth_rows = read_csv(data_root / spec["truth"])
-    node_truth = {}
-    for row in truth_rows:
-        node_truth[row["contig_id"]] = _species_truth(taxonomy, int(row["taxon_id"]))
-        if row.get("length"):
-            lengths[row["contig_id"]] = int(float(row["length"]))
-    sequence_ids = {node_id for node_id, _sequence in read_fasta(fasta)}
-    require_consistent_ids(
-        dataset=name,
-        sequences=sequence_ids,
-        calls=set(calls),
-        truth=set(node_truth),
-        lengths=set(lengths),
-    )
-    if any(lengths[node_id] <= 0 for node_id in sequence_ids):
-        raise ValueError(f"{name}: every contig needs a positive length")
-    truth_abundance, truth_abundance_meta = load_truth_abundance(data_root, spec, taxonomy)
+    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
+    if lengths != {key: len(seq) for key, seq in sequences.items()} or not all(lengths.values()):
+        raise ValueError(f"{name}: cached lengths must match non-empty FASTA sequences")
 
     evidence, raw_counts = _evidence_distributions(counts, taxonomy, calls)
     calls_dist = {node_id: _one_hot_call(calls.get(node_id, 0), taxonomy) for node_id in evidence}
@@ -616,7 +602,6 @@ def run_dataset(
         **graph_variants(evidence, edges),
         **decision_variants(evidence, edges, taxonomy, calls, lengths),
     }
-    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
     genus_labels = {
         node_id: (taxonomy.ancestor_at_rank(next(iter(dist)), "G") or 0) if dist else 0
         for node_id, dist in calls_dist.items()
@@ -683,6 +668,20 @@ def run_dataset(
         if has_mapped_reads and node_reads is not None
         else None
     )
+
+    # Predictions are fixed before loading the evaluation labels.
+    truth_rows = read_csv(data_root / spec["truth"])
+    node_truth = {}
+    for row in truth_rows:
+        node_truth[row["contig_id"]] = _species_truth(taxonomy, int(row["taxon_id"]))
+    require_consistent_ids(
+        dataset=name,
+        sequences=set(sequences),
+        calls=set(calls),
+        truth=set(node_truth),
+        lengths=set(lengths),
+    )
+    truth_abundance, truth_abundance_meta = load_truth_abundance(data_root, spec, taxonomy)
 
     metric_rows = []
     for hypothesis in HYPOTHESES:
@@ -866,6 +865,9 @@ def _write_hypothesis(
         "dataset": dataset,
         "hypothesis": hypothesis,
         "truth_source": abundance["truth_source"],
+        "eval_rank": eval_rank,
+        "r2": abundance["r2"],
+        "r2_reason": abundance.get("unavailable_reasons", {}).get("r2"),
         "l1": abundance["l1"],
         "bray_curtis": abundance["bray_curtis"],
         "pearson": abundance["pearson"],
@@ -953,6 +955,9 @@ SUMMARY_METRIC_COLUMNS = [
     "dataset",
     "hypothesis",
     "truth_source",
+    "eval_rank",
+    "r2",
+    "r2_reason",
     "l1",
     "bray_curtis",
     "pearson",
@@ -1010,15 +1015,27 @@ def run_benchmark(
 
 def compare_to_initial(rows: list[dict]) -> list[dict]:
     """A hypothesis beats the hard colouring only when both L1 and macro F1 improve."""
-    initial_l1 = {row["dataset"]: row["l1"] for row in rows if row["hypothesis"] == "initial_colouring"}
-    initial_f1 = {row["dataset"]: row["f1"] for row in rows if row["hypothesis"] == "initial_colouring"}
+    baselines = {
+        (row["dataset"], row.get("eval_rank", "S")): row
+        for row in rows if row["hypothesis"] == "initial_colouring"
+    }
     beats = []
     for row in rows:
         if row["hypothesis"] == "initial_colouring":
             continue
         dataset = row["dataset"]
-        better_l1 = row["l1"] < initial_l1[dataset]
-        old_f1 = initial_f1[dataset]
+        rank = row.get("eval_rank", "S")
+        initial = baselines.get((dataset, rank))
+        if initial is None:
+            beats.append({
+                "dataset": dataset, "hypothesis": row["hypothesis"], "eval_rank": rank,
+                "l1": row["l1"], "f1": row["f1"], "initial_l1": None, "initial_f1": None,
+                "beats_initial_l1": None, "beats_initial_f1": None, "beats_initial": None,
+                "reason": "no initial colouring at this rank",
+            })
+            continue
+        better_l1 = row["l1"] < initial["l1"]
+        old_f1 = initial["f1"]
         new_f1 = row["f1"]
         better_f1 = old_f1 is not None and new_f1 is not None and new_f1 > old_f1
         beats.append(
@@ -1027,7 +1044,8 @@ def compare_to_initial(rows: list[dict]) -> list[dict]:
                 "hypothesis": row["hypothesis"],
                 "l1": row["l1"],
                 "f1": new_f1,
-                "initial_l1": initial_l1[dataset],
+                "eval_rank": rank,
+                "initial_l1": initial["l1"],
                 "initial_f1": old_f1,
                 "beats_initial_l1": better_l1,
                 "beats_initial_f1": better_f1,
