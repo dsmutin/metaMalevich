@@ -58,3 +58,4 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 - [x] Predict from precoloured nodes and links without building or scoring.
 - [x] Use the MetaMetro catalog for ten communities and retain only the smoke example.
 - [x] Ignore local build caches when checking tracked examples.
+- [x] Add an opt-in hybrid vote on supplied symmetric similarities and NCBI parent links (#1451).

@@ -215,10 +215,13 @@ def _predict(argv: list[str]) -> int:
                         help="classifier namespace to pool, repeat once per layer")
     parser.add_argument("--resolver", choices=METHODS, default="gated_neighbour",
                         help="prediction rule (default: gated_neighbour)")
+    parser.add_argument("--similarities", type=Path, help="hybrid: symmetric unitig cosine TSV")
+    parser.add_argument("--taxdump", type=Path, help="hybrid: NCBI nodes.dmp or its directory")
     parser.add_argument("-o", "--output", default="-", help="JSON file or - for stdout")
     args = parser.parse_args(argv)
     try:
-        result = predict(args.metametro_bench, args.colouring, args.resolver)
+        result = predict(args.metametro_bench, args.colouring, args.resolver,
+                         similarities=args.similarities, taxdump=args.taxdump)
         _emit(json.dumps(result, indent=2, allow_nan=False), args.output)
     except (ContractError, ValueError, OSError) as exc:
         print(exc, file=sys.stderr)

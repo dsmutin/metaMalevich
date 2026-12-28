@@ -71,3 +71,22 @@ def test_invalid_layers(ready):
     assert main(["predict", "--metametro-bench", str(root), "--colouring", "metax"]) == 1
     with pytest.raises(SystemExit):
         main(["predict", "--bench", "bubble_strain_2"])
+
+
+def test_hybrid_cli(ready, tmp_path):
+    """The CLI fills an empty node without opening benchmark truth."""
+    root, a, b = ready
+    (root / "ground_truth").rename(tmp_path / "hidden")
+    v = predict(root, ["kraken2"], "probability_sum")["assignments"]
+    c = next(i for i in v if not v[i])
+    tsv = tmp_path / "knn.tsv"
+    tsv.write_text(f"source\ttarget\tweight\n{a}\t{c}\t0.18\n{c}\t{a}\t0.18\n")
+    (tmp_path / "nodes.dmp").write_text("1|1|no rank|\n561|1|genus|\n562|561|species|\n")
+    out = tmp_path / "hybrid.json"
+    args = ["predict", "--metametro-bench", str(root), "--colouring", "kraken2",
+            "--resolver", "hybrid", "--taxdump", str(tmp_path), "-o", str(out)]
+    assert main(args) == 1
+    assert main([*args, "--similarities", str(tsv)]) == 0
+    calls = json.loads(out.read_text())["assignments"]
+    assert calls[c] == {"562": 1.0}
+    assert calls[b] == pytest.approx({"562": .3, "573": .7})
