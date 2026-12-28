@@ -588,23 +588,9 @@ def run_dataset(
     calls = {row["seq_id"]: int(row["taxon_id"]) for row in read_tsv(calls_path)}
     edges = _load_edges(edges_path)
     lengths = {row["node_id"]: int(row["length"]) for row in read_tsv(Path(str(edges_path) + ".lengths.tsv"))}
-    truth_rows = read_csv(data_root / spec["truth"])
-    node_truth = {}
-    for row in truth_rows:
-        node_truth[row["contig_id"]] = _species_truth(taxonomy, int(row["taxon_id"]))
-        if row.get("length"):
-            lengths[row["contig_id"]] = int(float(row["length"]))
-    sequence_ids = {node_id for node_id, _sequence in read_fasta(fasta)}
-    require_consistent_ids(
-        dataset=name,
-        sequences=sequence_ids,
-        calls=set(calls),
-        truth=set(node_truth),
-        lengths=set(lengths),
-    )
-    if any(lengths[node_id] <= 0 for node_id in sequence_ids):
-        raise ValueError(f"{name}: every contig needs a positive length")
-    truth_abundance, truth_abundance_meta = load_truth_abundance(data_root, spec, taxonomy)
+    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
+    if lengths != {key: len(seq) for key, seq in sequences.items()} or not all(lengths.values()):
+        raise ValueError(f"{name}: cached lengths must match non-empty FASTA sequences")
 
     evidence, raw_counts = _evidence_distributions(counts, taxonomy, calls)
     calls_dist = {node_id: _one_hot_call(calls.get(node_id, 0), taxonomy) for node_id in evidence}
@@ -616,7 +602,6 @@ def run_dataset(
         **graph_variants(evidence, edges),
         **decision_variants(evidence, edges, taxonomy, calls, lengths),
     }
-    sequences = {node_id: sequence for node_id, sequence in read_fasta(fasta)}
     genus_labels = {
         node_id: (taxonomy.ancestor_at_rank(next(iter(dist)), "G") or 0) if dist else 0
         for node_id, dist in calls_dist.items()
@@ -683,6 +668,20 @@ def run_dataset(
         if has_mapped_reads and node_reads is not None
         else None
     )
+
+    # Predictions are fixed before loading the evaluation labels.
+    truth_rows = read_csv(data_root / spec["truth"])
+    node_truth = {}
+    for row in truth_rows:
+        node_truth[row["contig_id"]] = _species_truth(taxonomy, int(row["taxon_id"]))
+    require_consistent_ids(
+        dataset=name,
+        sequences=set(sequences),
+        calls=set(calls),
+        truth=set(node_truth),
+        lengths=set(lengths),
+    )
+    truth_abundance, truth_abundance_meta = load_truth_abundance(data_root, spec, taxonomy)
 
     metric_rows = []
     for hypothesis in HYPOTHESES:

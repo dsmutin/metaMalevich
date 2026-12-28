@@ -88,9 +88,10 @@ def test_coverage_weighted_and_composition_genus_registered_and_run(tmp_path: Pa
         f"C\tc4\t21\t{len(seq_b_long)}\t21:10\n",
         encoding="utf-8",
     )
+    # Deliberately wrong gold length must not alter the FASTA-weighted profiles.
     (data_root / "truth.csv").write_text(
         "contig_id,taxon_id,length\n"
-        f"c1,11,{len(seq_a)}\n"
+        "c1,11,99999\n"
         f"c2,11,{len(seq_a)}\n"
         f"c3,21,{len(seq_b)}\n"
         f"c4,21,{len(seq_b_long)}\n",
