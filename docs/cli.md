@@ -6,7 +6,7 @@ Run `python -m metamalevich` for the toy (`baseline.run_pipeline(None)`). The Py
 
 `metamalevich predict --metametro-bench DIR --colouring kraken2 -o out.json`
 
-Repeat `--colouring` for distinct layers from `kraken2`, `kaiju` and `metax`. All selected layers must exist. Each layer with positive evidence casts one normalized vote per element. Empty votes abstain. A unitig can retain several taxids. Prediction never uses gold. Only hybrid needs a taxonomy. Use `--resolver` to choose a rule.
+Repeat `--colouring` for distinct layers from `kraken2`, `kaiju` and `metax`. All selected layers must exist. Each layer with positive evidence casts one normalized vote per element. Empty votes abstain. A unitig can retain several taxids. Prediction never uses gold. The two hybrid rules require a taxonomy. Use `--resolver` to choose a rule.
 
 | Rule | Effect |
 |---|---|
@@ -16,8 +16,9 @@ Repeat `--colouring` for distinct layers from `kraken2`, `kaiju` and `metax`. Al
 | `path_consensus` | Vote using agreeing pairs of adjacent endpoints around an uncertain unitig. |
 | `bayesian_edge` | Combine input, outgoing neighbours and supplied outgoing link colours. Requires at least one coloured link. |
 | `hybrid` (experimental) | Keep a top probability of at least 0.50. Otherwise try a single genus vote on supplied 4-mer similarities. |
+| `hybrid_fill` (experimental) | Apply the same vote only to unitigs with no pooled evidence. Preserve every nonempty distribution. |
 
-Hybrid requires `--taxdump` (NCBI nodes.dmp or its directory) and `--similarities` (TSV with source, target and weight columns). Use unitig IDs from this same assembly. Supply reciprocal rows with equal cosine weights in [0,1], one per direction. The validation graph used canonical 4-mers and the symmetric union of the top eight neighbours above or at 0.15. MetaMalevich does not construct it. Each neighbour with similarity at least 0.18, top probability at least 0.68 and a known genus votes once with weight similarity times neighbour length. The largest genus total wins, then the largest taxid total in that genus, breaking ties by lower ID. This can fill an empty call. Without support, the original distribution remains unchanged.
+Both hybrid rules require `--taxdump` (NCBI nodes.dmp or its directory) and `--similarities` (TSV with source, target and weight columns). Use unitig IDs from this same assembly. Supply reciprocal rows with equal cosine weights in [0,1], one per direction. The validation graph used canonical 4-mers and the symmetric union of the top eight neighbours above or at 0.15. MetaMalevich does not construct it. Each neighbour with similarity at least 0.18, top probability at least 0.68 and a known genus votes once with weight similarity times neighbour length. The largest genus total wins, then the largest taxid total in that genus, breaking ties by lower ID. This can fill an empty call. Without support, the original distribution remains unchanged.
 
 `-o` / `--output` defaults to stdout. JSON `assignments` maps each unitig to taxid probabilities. An empty object means unresolved. In `profile_fractions`, taxid 0 accounts for unresolved bases. `colourings` gives counts per input layer. Only the Bayesian rule uses link colours. The fractions describe assembled sequence length, with no read reassignment.
 

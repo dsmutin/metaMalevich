@@ -37,7 +37,7 @@ def _links(path: Path, lengths: dict[str, int]):
     return seen
 
 
-def hybrid_vote(evidence, lengths, similarities: Path, taxdump: Path):
+def hybrid_vote(evidence, lengths, similarities: Path, taxdump: Path, *, fill_only: bool = False):
     """Vote by genus then taxid. Only original, confident calls can donate."""
     if set(evidence) != set(lengths) or any(n <= 0 for n in lengths.values()):
         raise ValueError("hybrid vote requires matching unitigs and positive lengths")
@@ -58,6 +58,8 @@ def hybrid_vote(evidence, lengths, similarities: Path, taxdump: Path):
 
     calls = {node: argmax_taxon(weights) for node, weights in evidence.items()}
     recipients = {node for node, (t, p) in calls.items() if not t or p < 0.50}
+    if fill_only:
+        recipients = {node for node in recipients if not evidence[node]}
     votes = defaultdict(list)
     for (a, b), similarity in links.items():
         if a not in recipients or similarity < 0.18:

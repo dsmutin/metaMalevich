@@ -14,7 +14,7 @@ from metamalevich.resolve import resolve
 from metamalevich.tocumg import edge_colour_distributions, load_selected, node_colour_distributions
 
 CLASSIFIERS = ("kraken2", "kaiju", "metax")
-METHODS = ("probability_sum", "hard", "gated_neighbour", "path_consensus", "bayesian_edge", "hybrid")
+METHODS = ("probability_sum", "hard", "gated_neighbour", "path_consensus", "bayesian_edge", "hybrid", "hybrid_fill")
 
 
 def _pool(layers: list[dict[str, dict[int, float]]]) -> dict[str, dict[int, float]]:
@@ -39,11 +39,11 @@ def predict(bench: Path, colourings: Sequence[str], resolver: str = "gated_neigh
         raise ValueError("duplicate classifier layer")
     if resolver not in METHODS:
         raise ValueError(f"unknown prediction method: {resolver}")
-    if resolver == "hybrid":
+    if resolver in ("hybrid", "hybrid_fill"):
         if similarities is None or taxdump is None:
-            raise ValueError("hybrid requires --similarities and --taxdump")
+            raise ValueError(f"{resolver} requires --similarities and --taxdump")
     elif similarities is not None or taxdump is not None:
-        raise ValueError("--similarities and --taxdump require hybrid")
+        raise ValueError("--similarities and --taxdump require hybrid or hybrid_fill")
     graph = load_selected(bench, names)
     lengths = {u.unitig_id: len(u.sequence) for u in graph.unitigs}
     if not lengths or not all(lengths.values()):
@@ -71,10 +71,10 @@ def predict(bench: Path, colourings: Sequence[str], resolver: str = "gated_neigh
     edge_dist = _pool(links) if links else None
     if edge_dist is not None and not any(edge_dist.values()):
         raise ValueError("bayesian_edge requires coloured links from MetaMetro")
-    if resolver == "hybrid":
+    if resolver in ("hybrid", "hybrid_fill"):
         from metamalevich.hybrid import hybrid_vote
 
-        resolved = hybrid_vote(evidence, lengths, similarities, taxdump)
+        resolved = hybrid_vote(evidence, lengths, similarities, taxdump, fill_only=resolver == "hybrid_fill")
     else:
         resolved = resolve(evidence, edges, resolver, edge_dist=edge_dist)
     return {

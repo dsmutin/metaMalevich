@@ -90,3 +90,6 @@ def test_hybrid_cli(ready, tmp_path):
     calls = json.loads(out.read_text())["assignments"]
     assert calls[c] == {"562": 1.0}
     assert calls[b] == pytest.approx({"562": .3, "573": .7})
+    args[args.index("hybrid")] = "hybrid_fill"
+    assert main([*args, "--similarities", str(tsv)]) == 0
+    assert json.loads(out.read_text())["assignments"] == calls

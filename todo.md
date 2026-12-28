@@ -59,3 +59,4 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 - [x] Use the MetaMetro catalog for ten communities and retain only the smoke example.
 - [x] Ignore local build caches when checking tracked examples.
 - [x] Add an opt-in hybrid vote on supplied symmetric similarities and NCBI parent links (#1451).
+- [x] Add an abstention-only hybrid vote to preserve conflicting evidence (post hoc control).

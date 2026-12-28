@@ -36,3 +36,14 @@ def test_bad_similarity(record, tmp_path):
     path.write_text("source\ttarget\tweight\nb\ta\t1\n" + record.replace(" ", "\t"))
     with pytest.raises(ValueError):
         hybrid_vote({"a": {}, "b": {}}, {"a": 1, "b": 1}, path, tmp_path)
+
+
+def test_fill_only_never_overwrites_weak_mixtures(tmp_path):
+    """Distinguish an empty distribution from genuine multi-colour support."""
+    edges = tmp_path / "pairs.tsv"
+    edges.write_text("source\ttarget\tweight\na\tb\t1\nb\ta\t1\na\tc\t1\nc\ta\t1\n")
+    (tmp_path / "nodes.dmp").write_text("1|1|no rank|\n2|1|genus|\n3|2|species|\n")
+    v = {"a": {3: 1.}, "b": {4: .4, 5: .3, 6: .3}, "c": {}}
+    lens = dict.fromkeys(v, 100)
+    assert hybrid_vote(v, lens, edges, tmp_path)["b"] == {3: 1.}
+    assert hybrid_vote(v, lens, edges, tmp_path, fill_only=True) == {**v, "c": {3: 1.}}
