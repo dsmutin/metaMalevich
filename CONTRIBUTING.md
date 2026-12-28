@@ -10,6 +10,7 @@ English is required for every public function, class, module, CLI flag, data fil
 src/metamalevich/
   __init__.py, __main__.py   package version (VERSION) and module entry point
   cli.py                     CLI (`metamalevich`, `bench`, `solve`)
+  predict.py                 prediction from existing MetaMetro classifier layers
   baseline.py, toy.py        three-node toy pipeline (`status`, `ok`, `input_path`)
   bench.py                   samovar10 benchmark runner, caching, and hypothesis registry
   solve.py                   MetaMetro bench build + colouring + resolver + gold metrics

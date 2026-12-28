@@ -1,6 +1,6 @@
 """Build a MetaMetro bench and run one resolver on its taxonomic colour layer.
 
-The resolver reads taxa only from the ``kraken2`` namespace, whose colour
+The resolver reads taxa from the first selected Kraken2 or Metax namespace, whose colour
 values are NCBI taxon ids, checked against an NCBI TAXDUMP. Each solved bench
 gets per-unitig assignments and a length-weighted profile. Gold labels are
 read from ``ground_truth/`` with MetaMetro ``load_bench_gold`` only after the
@@ -25,6 +25,7 @@ from metamalevich.evaluate import (
     rank_metrics,
 )
 from metamalevich.genus_plurality import genus_plurality
+from metamalevich.reprofile import length_profile as _length_profile
 from metamalevich.resolve import argmax_taxon, resolve
 from metamalevich.taxonomy import Taxonomy, parse_taxdump
 from metamalevich.colourings_used import describe_colourings, load_bench_manifest
@@ -577,26 +578,6 @@ def _resolve_built(
     if metrics is None:
         row["metrics_reason"] = reason
     return row
-
-
-def _length_profile(
-    resolved: dict[str, dict[int, float]], lengths: dict[str, int]
-) -> dict[int, float]:
-    """Length-weighted sum of resolved distributions. Unresolved length is taxon 0."""
-    mass: dict[int, float] = {}
-    for unitig_id, length in lengths.items():
-        weights = resolved.get(unitig_id) or {}
-        total = sum(value for value in weights.values() if value > 0)
-        if total <= 0:
-            mass[0] = mass.get(0, 0.0) + length
-            continue
-        for taxon, value in weights.items():
-            if value > 0:
-                mass[taxon] = mass.get(taxon, 0.0) + length * value / total
-    grand = sum(mass.values())
-    if grand <= 0:
-        return {}
-    return {taxon: mass[taxon] / grand for taxon in sorted(mass, key=lambda key: (-mass[key], key))}
 
 
 def _write_assignments(

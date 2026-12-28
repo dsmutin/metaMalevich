@@ -55,3 +55,4 @@ The profile is the length-weighted sum of the resolved distributions. `assigned_
 
 - [x] Keep gold lengths out of inference and check MetaMetro 0.42.1.
 - [x] Compare within rank and report MetaMetro squared Pearson correlation.
+- [x] Predict from precoloured nodes and links without building or scoring.
