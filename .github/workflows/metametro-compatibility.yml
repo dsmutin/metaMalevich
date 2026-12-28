@@ -1,0 +1,34 @@
+name: MetaMetro compatibility
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  stable:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash -l {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          activate-environment: metamalevich
+          environment-file: environment.yml
+      - name: Test the latest stable upstream tag in this disposable checkout
+        run: |
+          set -euo pipefail
+          git -C external/MetaMetro fetch --tags origin
+          latest=$(git -C external/MetaMetro tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed -n '1p')
+          test -n "$latest"
+          git -C external/MetaMetro checkout --detach "$latest"
+          git -C external/MetaMetro log -1 --oneline
+          python -m pip install --no-deps -e ./external/MetaMetro
+          python -m pytest tests/test_predict.py tests/test_communities.py tests/test_solve.py
