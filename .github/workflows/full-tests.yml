@@ -9,7 +9,7 @@ name: full tests
 # solved, that its built identity matches MetaMetro's canonical identity,
 # and that species hits > 0 with genus >= species. In-process benches are
 # skipped with a reason: they have toy sequences and no pinned Kraken2 output.
-# Community runners (examples/*/run_example.py) download genomes and stay out.
+# Community generation belongs to MetaMetro.
 # A push of this file is included so Actions registers the workflow and the
 # status badge has a run. Ordinary commits do not start it.
 

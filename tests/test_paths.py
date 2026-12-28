@@ -92,7 +92,7 @@ def test_contributing_architecture_lists_all_package_modules() -> None:
 def test_no_stale_probability_sum_only_hypothesis_claim() -> None:
     """Committed RESULTS and audit docs do not claim probability_sum is the only beats_initial hypothesis."""
     for rel in (
-        "examples/heldout_genera/RESULTS.md",
+        "docs/historical-communities.md",
         "docs/audit-kraken-colouring.md",
     ):
         text = (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
@@ -110,9 +110,9 @@ def test_no_optional_placeholder_or_missing_vignettes_refs() -> None:
         assert "vignettes/" not in (root / rel).read_text(encoding="utf-8"), rel
 
 
-def test_readme_distinguishes_base_and_enriched_example_reports() -> None:
-    """README.md states that *_enriched examples report ds/score.py neighbour/4-mer scores, not the 17 hypotheses."""
-    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+def test_archive_distinguishes_base_and_enriched_example_reports() -> None:
+    """The archive states that *_enriched examples report ds/score.py neighbour/4-mer scores, not the 17 hypotheses."""
+    readme = (Path(__file__).resolve().parents[1] / "docs" / "historical-communities.md").read_text(encoding="utf-8")
     assert "Example communities report the same hypotheses" not in readme
     assert "ds/score.py" in readme
     for name in ("low75_enriched", "low75half_enriched", "high100_enriched", "half100half_enriched"):
@@ -134,7 +134,7 @@ def test_samovar10_changed_nodes_table_matches_committed_assignments() -> None:
             }
 
     base = _load("probability_sum")
-    results_md = (root / "examples" / "heldout_genera" / "RESULTS.md").read_text(encoding="utf-8")
+    results_md = (root / "docs" / "historical-communities.md").read_text(encoding="utf-8")
     for hyp_dir in sorted(bench.iterdir()):
         if hyp_dir.name == "summary" or not hyp_dir.is_dir():
             continue
